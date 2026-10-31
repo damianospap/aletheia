@@ -19,7 +19,7 @@ that works on material you are entitled to hold, and produces something authorit
 | "When was this post made?" when the page is gone or hides dates | Offline decoding of the post shortcode → creation time (*heuristic*, clearly labelled) |
 | Scam links hidden behind `l.instagram.com`, `hxxp://`, look-alike letters | Unwraps redirect shims, refangs, flags mixed-alphabet/IDN domains and brand look-alikes (Greek + Latin aware) |
 | Payment details scattered in chat | Validates and extracts IBANs (mod-97), Bitcoin (Base58Check/Bech32), Ethereum (EIP-55), TRON, phone numbers (E.164, Greek rules), emails, handles |
-| "Is this message a scam?" | Transparent, explainable signals (EN + EL rule packs you can extend) — hints, not verdicts |
+| "Is this message a scam?" | Transparent, explainable signals (EN + EL rule packs you can extend) — hints, not verdicts (IMPORTANT NOTE: In recent tests, the message analysis proved to be somewhat unreliable. It received a score of 2 (low) for an SMS that was clearly a scam. It is advisable not to rely solely on this tool for risk assessment but to verify the results using multiple tools.) |
 | Handing a case to the Cyber Crime Division, lawyers or editors | Bilingual bundle (EN + EL reports), *handover* profile (complete) and *publication* profile (personal data masked) |
 | Tools that break on Windows, Android or Greek file names | `aletheia doctor` probes the real filesystem; Termux shared storage is refused with an explanation |
 
