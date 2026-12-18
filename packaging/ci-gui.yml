@@ -1,0 +1,12 @@
+# Copy to .github/workflows/ci-gui.yml (the unzip bootstrap workflow strips .github, so add it by hand).
+# This is the check that matters for the GTK layer: it builds every page and dialog with the real toolkit.
+name: ci-gui
+on: [push, pull_request]
+jobs:
+  gui:
+    runs-on: ubuntu-24.04            # libadwaita 1.5
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
+      - run: PYTHONPATH=src:tests python3 -m unittest discover -s tests
+      - run: PYTHONPATH=src xvfb-run -a python3 -m aletheia.gui --self-test
