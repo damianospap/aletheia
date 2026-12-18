@@ -384,7 +384,9 @@ class ArchitectureTests(unittest.TestCase):
     def test_only_stdlib_dependencies(self):
         allowed = set(sys.stdlib_module_names) | {"aletheia"}
         for path in SRC.rglob("*.py"):
-            self.assertLessEqual(self._imports(path), allowed, path.name)
+            # the desktop UI's widget module is the one place that may import the (system-provided) toolkit
+            extra = {"gi"} if path == SRC / "gui" / "app.py" else set()
+            self.assertLessEqual(self._imports(path), allowed | extra, path.name)
 
     def test_only_http_module_touches_the_network(self):
         network = {"socket", "ssl", "http", "urllib", "ftplib", "smtplib", "xmlrpc", "telnetlib", "imaplib", "poplib"}

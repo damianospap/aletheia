@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Aletheia
+GenericName=Evidence workbench
+GenericName[el]=Πάγκος τεκμηρίων
+Comment=Passive OSINT triage and hash-chained case files
+Comment[el]=Παθητική ανάλυση OSINT και φάκελοι υποθέσεων με αλυσίδα hash
+Exec=aletheia-gui
+Icon=io.github.damianospap.Aletheia
+Terminal=false
+Categories=Utility;Security;
+Keywords=OSINT;fraud;scam;evidence;journalism;
+StartupNotify=true
+StartupWMClass=io.github.damianospap.Aletheia

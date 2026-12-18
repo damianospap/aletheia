@@ -25,11 +25,14 @@ classifiers = [
 [project.scripts]
 aletheia = "aletheia.cli:main"
 
+[project.gui-scripts]
+aletheia-gui = "aletheia.gui.__main__:main"   # Linux desktop UI; needs the system packages listed in docs/GUI.md
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-aletheia = ["locales/*.toml", "packs/*.toml"]
+aletheia = ["locales/*.toml", "packs/*.toml", "gui/*.css"]
 
 [project.urls]
 Homepage = "https://github.com/damianospap/aletheia"

@@ -1,0 +1,30 @@
+# Build and run:
+#   flatpak-builder --user --install --force-clean build-dir packaging/io.github.damianospap.Aletheia.yml
+#   flatpak run io.github.damianospap.Aletheia
+#
+# The GNOME runtime already contains Python, PyGObject, GTK 4 and libadwaita, so nothing is downloaded from PyPI.
+app-id: io.github.damianospap.Aletheia
+runtime: org.gnome.Platform
+runtime-version: '50'            # bump to the current GNOME runtime when it changes
+sdk: org.gnome.Sdk
+command: aletheia-gui
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc                   # required by the X11 fallback
+  - --device=dri                  # GPU rendering for GTK 4
+  - --share=network               # only for "Capture web page" and RDAP lookups; delete this line for an offline-only build
+  # Deliberately absent: --filesystem=* (files come through the file-chooser portal, one at a time),
+  # --talk-name=org.freedesktop.Flatpak, --socket=ssh-auth, --socket=pcsc, --device=all.
+modules:
+  - name: aletheia
+    buildsystem: simple
+    build-commands:
+      - install -d /app/lib/aletheia-py /app/bin
+      - cp -r src/aletheia /app/lib/aletheia-py/
+      - install -m 755 packaging/aletheia-gui.sh /app/bin/aletheia-gui
+      - install -Dm644 packaging/io.github.damianospap.Aletheia.desktop /app/share/applications/io.github.damianospap.Aletheia.desktop
+      - install -Dm644 packaging/io.github.damianospap.Aletheia.svg /app/share/icons/hicolor/scalable/apps/io.github.damianospap.Aletheia.svg
+    sources:
+      - type: dir
+        path: ..
