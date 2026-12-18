@@ -1,10 +1,12 @@
 # Aletheia
 
 **Evidence-grade, passive OSINT toolkit for journalists and fraud victims** — English / Ελληνικά.
-Runs on Windows, macOS, Linux and Android (Termux). Python 3.11+, **no third-party dependencies**.
+The core CLI runs on Windows, macOS, Linux and Android (Termux), with Python 3.11+ and no third-party
+Python dependencies. An optional **Linux desktop GUI** is also available and requires GTK 4, libadwaita 1.5+
+and PyGObject system packages.
 
-> Hellenic version: [README.el.md](README.el.md) · Policy: [ACCEPTABLE_USE.md](ACCEPTABLE_USE.md) ·
-> Security: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
+> Hellenic version: [README.el.md](README.el.md) · GUI guide: [docs/GUI.md](docs/GUI.md) ·
+> Policy: [ACCEPTABLE_USE.md](ACCEPTABLE_USE.md) · Security: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
 
 ## What problem does it solve?
 
@@ -49,6 +51,34 @@ pip install .
 (the default). Never point it at `/sdcard` — `doctor` and `case new` refuse shared storage.
 
 Language: `--lang el|en`, or `ALETHEIA_LANG=el`, otherwise taken from your system locale.
+
+## Desktop GUI (Linux, optional)
+
+Aletheia includes a GTK 4 / libadwaita desktop interface. It uses the same case vault and policy checks as the
+CLI; it is not a separate analysis engine. The GUI is optional, Linux-only, and its system libraries are not
+installed by `pip`.
+
+On Debian/Ubuntu 24.04+ (including compatible derivatives), install the system packages first:
+
+```bash
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
+```
+
+From the project checkout, start the interface with:
+
+```bash
+PYTHONPATH=src python3 -m aletheia.gui --lang el
+```
+
+If you installed Aletheia with `pip install .`, the desktop entry point is also available as:
+
+```bash
+aletheia-gui --lang el
+```
+
+The GUI requires libadwaita 1.5 or newer. To run its real-toolkit smoke test in a virtual display, use
+`xvfb-run -a env PYTHONPATH=src python3 -m aletheia.gui --self-test`. For the available screens, actions,
+platform packages and UI-specific security limitations, see [docs/GUI.md](docs/GUI.md).
 
 ## Quick start
 
