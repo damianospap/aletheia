@@ -1,32 +1,428 @@
-name: unzip-project
+name: Update repository from ZIP
+
 on:
-  workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
-      - "*.zip"
-permissions:
-  contents: write
+      - '*.zip'
+
+# Default-deny. Each job receives only the permissions it needs.
+permissions: {}
+
+# Avoid two ZIP updates writing to the same branch simultaneously.
+concurrency:
+  group: aletheia-zip-update-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  unzip:
+  prepare:
+    name: Validate and sanitize ZIP
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      zip_name: ${{ steps.select_zip.outputs.zip_name }}
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Unpack the zip into the repository
+      - name: Checkout uploaded revision (read-only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Identify the single ZIP uploaded by this push
+        id: select_zip
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          set -e
-          ZIP="$(ls -1 *.zip 2>/dev/null | head -n 1)"
-          if [ -z "$ZIP" ]; then
-            echo "No zip file found in the repository root."
+          set -Eeuo pipefail
+
+          if [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            mapfile -d '' ZIP_FILES < <(
+              git diff-tree --root --no-commit-id --name-only --diff-filter=AM -r -z \
+                "$GITHUB_SHA" -- ':(top,glob)*.zip'
+            )
+          else
+            mapfile -d '' ZIP_FILES < <(
+              git diff --no-renames --name-only --diff-filter=AM -z \
+                "$BEFORE_SHA" "$GITHUB_SHA" -- ':(top,glob)*.zip'
+            )
+          fi
+
+          if (( ${#ZIP_FILES[@]} != 1 )); then
+            echo "Expected exactly one new/updated ZIP at repository root; found ${#ZIP_FILES[@]}."
+            echo "Upload one ZIP per commit and wait for the workflow to finish before the next upload."
+            exit 1
+          fi
+
+          ZIP_NAME="${ZIP_FILES[0]}"
+          if [[ "$ZIP_NAME" == */* || "$ZIP_NAME" != *.zip || "$ZIP_NAME" == *$'\n'* || "$ZIP_NAME" == *$'\r'* ]]; then
+            echo "Invalid ZIP filename. The ZIP must be a normal .zip file in the repository root."
+            exit 1
+          fi
+          if [[ ! -f "$ZIP_NAME" || -L "$ZIP_NAME" ]]; then
+            echo "The uploaded ZIP is missing or is not a regular file."
+            exit 1
+          fi
+
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "Selected ZIP: $ZIP_NAME"
+
+      - name: Validate ZIP and create a sanitized update archive
+        shell: bash
+        env:
+          ZIP_NAME: ${{ steps.select_zip.outputs.zip_name }}
+        run: |
+          set -Eeuo pipefail
+          python3 - "$ZIP_NAME" "$RUNNER_TEMP/aletheia-sanitized" "$RUNNER_TEMP/aletheia-update.tar" <<'PY'
+          import os
+          import re
+          import shutil
+          import stat
+          import sys
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          MAX_ARCHIVE_BYTES = 250 * 1024 * 1024
+          MAX_MEMBERS = 20_000
+          MAX_FILE_BYTES = 256 * 1024 * 1024
+          MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+          MAX_COMPRESSION_RATIO = 200
+          EXCLUDED_COMPONENTS = {".git", ".github", "__macosx"}
+
+          archive = Path(sys.argv[1])
+          output = Path(sys.argv[2])
+          tar_output = Path(sys.argv[3])
+
+          def fail(message: str) -> None:
+              raise SystemExit(f"ZIP rejected: {message}")
+
+          if not archive.is_file() or archive.is_symlink():
+              fail("input is not a regular file")
+          if archive.stat().st_size > MAX_ARCHIVE_BYTES:
+              fail("compressed archive exceeds 250 MiB")
+
+          if output.exists():
+              shutil.rmtree(output)
+          output.mkdir(parents=True)
+
+          try:
+              zf = zipfile.ZipFile(archive, "r")
+          except (OSError, zipfile.BadZipFile) as exc:
+              fail(f"invalid ZIP archive ({exc})")
+
+          with zf:
+              infos = zf.infolist()
+              if not infos:
+                  fail("archive is empty")
+              if len(infos) > MAX_MEMBERS:
+                  fail("archive contains too many entries")
+
+              records = []
+              seen_paths = {}
+              total_declared = 0
+
+              for info in infos:
+                  raw = info.filename
+                  if not raw or "\x00" in raw or "\\" in raw:
+                      fail("empty filename, NUL byte, or backslash in path")
+                  if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+                      fail(f"absolute or drive-qualified path: {raw!r}")
+                  if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+                      fail("control character in filename")
+                  if info.flag_bits & 0x1:
+                      fail("encrypted ZIP entries are not supported")
+
+                  mode = (info.external_attr >> 16) & 0xFFFF
+                  file_type = stat.S_IFMT(mode)
+                  if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+                      fail(f"special file or symlink is not allowed: {raw!r}")
+
+                  is_dir = info.is_dir() or file_type == stat.S_IFDIR
+                  if file_type == stat.S_IFREG and is_dir:
+                      fail(f"inconsistent file type: {raw!r}")
+                  if is_dir and info.file_size != 0:
+                      fail(f"directory entry contains data: {raw!r}")
+
+                  name = raw[:-1] if is_dir and raw.endswith("/") else raw
+                  parts = name.split("/")
+                  if not name or any(part in ("", ".", "..") for part in parts):
+                      fail(f"unsafe or non-normalized path: {raw!r}")
+
+                  if not is_dir:
+                      if info.file_size < 0 or info.file_size > MAX_FILE_BYTES:
+                          fail(f"file exceeds 256 MiB: {raw!r}")
+                      total_declared += info.file_size
+                      if total_declared > MAX_TOTAL_BYTES:
+                          fail("total uncompressed size exceeds 1 GiB")
+                      if info.file_size and (
+                          info.compress_size == 0
+                          or info.file_size > info.compress_size * MAX_COMPRESSION_RATIO
+                      ):
+                          fail(f"suspicious compression ratio: {raw!r}")
+
+                  # Ignore repository metadata regardless of its depth.
+                  if any(part.casefold() in EXCLUDED_COMPONENTS for part in parts):
+                      continue
+                  if any(part == ".DS_Store" for part in parts):
+                      continue
+
+                  # Reject case-insensitive collisions and file/directory conflicts.
+                  for index in range(len(parts)):
+                      prefix = "/".join(parts[: index + 1])
+                      prefix_kind = "dir" if index < len(parts) - 1 or is_dir else "file"
+                      key = prefix.casefold()
+                      previous = seen_paths.get(key)
+                      if previous is not None:
+                          previous_name, previous_kind = previous
+                          if previous_name != prefix or previous_kind != prefix_kind:
+                              fail(f"case collision or file/directory conflict: {prefix!r}")
+                          if prefix_kind == "file":
+                              fail(f"duplicate file entry: {prefix!r}")
+                      else:
+                          seen_paths[key] = (prefix, prefix_kind)
+
+                  records.append((info, parts, is_dir, mode))
+
+              if not records:
+                  fail("archive contains no importable files")
+
+              top_level = {parts[0] for _, parts, _, _ in records}
+              has_root_file = any(len(parts) == 1 and not is_dir for _, parts, is_dir, _ in records)
+              strip_prefix = next(iter(top_level)) if len(top_level) == 1 and not has_root_file else None
+
+              written_files = 0
+              actual_total = 0
+              for info, original_parts, is_dir, mode in records:
+                  parts = original_parts[1:] if strip_prefix else original_parts
+                  if not parts:  # The wrapper directory itself.
+                      continue
+                  target = output.joinpath(*parts)
+
+                  if is_dir:
+                      target.mkdir(parents=True, exist_ok=True)
+                      continue
+
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  if target.exists() or target.is_symlink():
+                      fail(f"duplicate or conflicting output path: {'/'.join(parts)!r}")
+
+                  written = 0
+                  try:
+                      with zf.open(info, "r") as source, target.open("xb") as destination:
+                          while True:
+                              chunk = source.read(1024 * 1024)
+                              if not chunk:
+                                  break
+                              written += len(chunk)
+                              actual_total += len(chunk)
+                              if written > MAX_FILE_BYTES or actual_total > MAX_TOTAL_BYTES:
+                                  fail("actual decompressed data exceeds configured limits")
+                              destination.write(chunk)
+                  except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+                      fail(f"could not safely read {info.filename!r} ({exc})")
+
+                  if written != info.file_size:
+                      fail(f"size mismatch while reading {info.filename!r}")
+                  os.chmod(target, 0o755 if mode & 0o111 else 0o644)
+                  written_files += 1
+
+              if written_files == 0:
+                  fail("archive produced no regular files after filtering")
+
+          # Preserve executable bits across the Actions artifact hand-off.
+          with tarfile.open(tar_output, "w", format=tarfile.PAX_FORMAT) as tf:
+              for item in sorted(output.iterdir(), key=lambda path: path.name.casefold()):
+                  tf.add(item, arcname=item.name, recursive=True)
+
+          print(f"Validated update: {written_files} files; {actual_total:,} uncompressed bytes.")
+          print("Existing repository files not present in the ZIP will be left untouched.")
+          PY
+
+      - name: Upload sanitized update for the write-only job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aletheia-sanitized-update
+          path: ${{ runner.temp }}/aletheia-update.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  update:
+    name: Apply update and commit
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout uploaded revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download sanitized update
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aletheia-sanitized-update
+          path: ${{ runner.temp }}/aletheia-update-artifact
+
+      - name: Overlay files and remove uploaded ZIP
+        shell: bash
+        env:
+          ZIP_NAME: ${{ needs.prepare.outputs.zip_name }}
+        run: |
+          set -Eeuo pipefail
+          python3 - "$RUNNER_TEMP/aletheia-update-artifact/aletheia-update.tar" "$GITHUB_WORKSPACE" <<'PY'
+          import os
+          import shutil
+          import stat
+          import sys
+          import tarfile
+          from pathlib import Path
+
+          MAX_MEMBERS = 20_000
+          MAX_FILE_BYTES = 256 * 1024 * 1024
+          MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+          EXCLUDED_COMPONENTS = {".git", ".github"}
+
+          archive = Path(sys.argv[1])
+          root = Path(sys.argv[2]).resolve()
+
+          def fail(message: str) -> None:
+              raise SystemExit(f"Update artifact rejected: {message}")
+
+          if not archive.is_file() or archive.is_symlink():
+              fail("sanitized artifact is missing")
+
+          try:
+              tf = tarfile.open(archive, "r:")
+          except (OSError, tarfile.TarError) as exc:
+              fail(f"invalid internal artifact ({exc})")
+
+          with tf:
+              members = tf.getmembers()
+              if not members or len(members) > MAX_MEMBERS:
+                  fail("empty artifact or too many entries")
+
+              seen = {}
+              total_declared = 0
+              prepared = []
+
+              for member in members:
+                  raw = member.name
+                  if not raw or raw.startswith("/") or "\\" in raw or "\x00" in raw:
+                      fail(f"unsafe path: {raw!r}")
+                  parts = raw.split("/")
+                  if parts and parts[-1] == "" and member.isdir():
+                      parts = parts[:-1]
+                  if not parts or any(part in ("", ".", "..") for part in parts):
+                      fail(f"non-normalized path: {raw!r}")
+                  if any(part.casefold() in EXCLUDED_COMPONENTS for part in parts):
+                      fail(f"repository metadata found in sanitized artifact: {raw!r}")
+                  if not (member.isdir() or member.isreg()) or member.issym() or member.islnk():
+                      fail(f"non-regular file type: {raw!r}")
+
+                  is_dir = member.isdir()
+                  if not is_dir:
+                      if member.size < 0 or member.size > MAX_FILE_BYTES:
+                          fail(f"file exceeds 256 MiB: {raw!r}")
+                      total_declared += member.size
+                      if total_declared > MAX_TOTAL_BYTES:
+                          fail("total update exceeds 1 GiB")
+
+                  for index in range(len(parts)):
+                      prefix = "/".join(parts[: index + 1])
+                      prefix_kind = "dir" if index < len(parts) - 1 or is_dir else "file"
+                      key = prefix.casefold()
+                      previous = seen.get(key)
+                      if previous is not None:
+                          previous_name, previous_kind = previous
+                          if previous_name != prefix or previous_kind != prefix_kind:
+                              fail(f"path collision: {prefix!r}")
+                          if prefix_kind == "file":
+                              fail(f"duplicate file: {prefix!r}")
+                      else:
+                          seen[key] = (prefix, prefix_kind)
+
+                  prepared.append((member, parts, is_dir))
+
+              actual_total = 0
+              for member, parts, is_dir in prepared:
+                  target = root.joinpath(*parts)
+                  parent = root
+                  for component in parts[:-1]:
+                      parent = parent / component
+                      if parent.is_symlink():
+                          fail(f"refusing to write through symlink: {parent}")
+                      if parent.exists() and not parent.is_dir():
+                          fail(f"directory path conflicts with existing file: {parent}")
+                      parent.mkdir(exist_ok=True)
+
+                  if target.is_symlink():
+                      fail(f"refusing to overwrite symlink: {target}")
+
+                  if is_dir:
+                      if target.exists() and not target.is_dir():
+                          fail(f"directory conflicts with existing file: {target}")
+                      target.mkdir(exist_ok=True)
+                      continue
+
+                  if target.exists() and target.is_dir():
+                      fail(f"file conflicts with existing directory: {target}")
+
+                  source = tf.extractfile(member)
+                  if source is None:
+                      fail(f"could not read artifact entry: {member.name!r}")
+                  written = 0
+                  with source, target.open("wb") as destination:
+                      while True:
+                          chunk = source.read(1024 * 1024)
+                          if not chunk:
+                              break
+                          written += len(chunk)
+                          actual_total += len(chunk)
+                          if written > MAX_FILE_BYTES or actual_total > MAX_TOTAL_BYTES:
+                              fail("actual update data exceeds configured limits")
+                          destination.write(chunk)
+                  if written != member.size:
+                      fail(f"size mismatch for {member.name!r}")
+                  os.chmod(target, 0o755 if member.mode & 0o111 else 0o644)
+
+          print(f"Overlay complete: {actual_total:,} bytes written.")
+          PY
+
+          if [[ "$ZIP_NAME" == */* || "$ZIP_NAME" != *.zip || "$ZIP_NAME" == *$'\n'* || "$ZIP_NAME" == *$'\r'* ]]; then
+            echo "Refusing to remove an invalid ZIP path."
+            exit 1
+          fi
+          rm -f -- "$ZIP_NAME"
+
+      - name: Commit and push update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+
+          git add -A -- .
+          if git diff --cached --quiet; then
+            echo "No repository changes to commit."
             exit 0
           fi
-          mkdir /tmp/x
-          unzip -q "$ZIP" -d /tmp/x
-          rm -f "$ZIP"
-          rm -rf /tmp/x/*/.github
-          cp -a /tmp/x/*/. .
-          printf '%s\n' '__pycache__/' '*.pyc' 'dist/' 'build/' '*.egg-info/' '*.pyz' 'cases/' > .gitignore
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Add Aletheia 0.1.0 source"
-          git push
+          git -c core.hooksPath=/dev/null commit -m "chore: apply uploaded ZIP update"
+
+          # Keep the token out of .git/config and disable Git hooks for the push.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c core.hooksPath=/dev/null push origin "HEAD:${GITHUB_REF_NAME}"
