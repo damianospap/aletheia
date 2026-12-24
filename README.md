@@ -25,6 +25,16 @@ that works on material you are entitled to hold, and produces something authorit
 | Handing a case to the Cyber Crime Division, lawyers or editors | Bilingual bundle (EN + EL reports), *handover* profile (complete) and *publication* profile (personal data masked) |
 | Tools that break on Windows, Android or Greek file names | `aletheia doctor` probes the real filesystem; Termux shared storage is refused with an explanation |
 
+## Checking a bundle you received
+
+Whoever can alter a bundle can also alter the `verify.py` inside it. Use `tools/verify.py` from this repository and give it the audit head that was saved separately:
+
+```bash
+python3 tools/verify.py handover.zip SAVED_AUDIT_HEAD
+```
+
+A publication bundle has no audit log, so verification cannot show that it is unaltered. Report texts are checked only against the manifest.
+
 ## What it deliberately does *not* do
 
 No logging in to or scraping Instagram or any platform, no face recognition, no breach-dump lookups, no
@@ -37,7 +47,7 @@ No logging in to or scraping Instagram or any platform, no face recognition, no 
 git clone https://github.com/damianospap/aletheia.git
 cd aletheia
 mkdir -p dist/app && cp -r src/aletheia dist/app/
-python -m zipapp dist/app -m aletheia.cli:main -c -o aletheia.pyz
+python -m zipapp dist/app -m aletheia.cli:run -c -o aletheia.pyz
 python aletheia.pyz doctor
 
 # Option 2: run from source
@@ -94,6 +104,8 @@ aletheia correlate CASE                        # links between evidence items
 aletheia case export CASE --out handover.zip --zip             # EN + EL reports, evidence, audit log
 aletheia case export CASE --out publish --profile publication  # personal data masked
 ```
+
+`--force` replaces only an earlier Aletheia bundle (or an empty folder). If the path holds anything else, including a file you added inside a bundle, nothing is deleted and the export stops.
 
 Stateless helpers: `aletheia extract --text "..."`, `aletheia ig-id <shortcode-or-URL>`.
 Add `--json` for machine-readable output. Exit codes: `0` ok, `2` usage, `3` invalid input, `4` vault/integrity,

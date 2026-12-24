@@ -25,6 +25,7 @@ from .capture import capture_url
 from .correlate import correlate, edges_csv
 from .domains import analyze_domain
 from .errors import (
+    VaultIntegrityError,
     EXIT_OK,
     AletheiaError,
     InputTooLargeError,
@@ -245,10 +246,12 @@ def cmd_case_export(ctx: Ctx, args: argparse.Namespace) -> int:
             case.log("report.reveal", {"types": sorted(reveal), "profile": str(profile)})
         path, manifest = export_bundle(case, Path(args.out), profile=profile, langs=langs, now=ctx.now(),
                                        reveal=reveal, as_zip=args.zip, force=args.force)
+    intact = manifest["integrity_ok"]
     ctx.emit({"path": str(path), "profile": str(profile), "files": len(manifest["files"]),
-              "integrity_ok": manifest["integrity_ok"], "audit_head": manifest["audit_head"]},
-             ctx.t("msg.export.done", path=path))
-    return EXIT_OK
+              "integrity_ok": intact, "audit_head": manifest["audit_head"]},
+             ctx.t("msg.export.done" if intact else "msg.export.damaged", path=path))
+    # the files are written so the damage can be shown, but this must never look like success
+    return EXIT_OK if intact else VaultIntegrityError.exit_code
 
 
 def cmd_case_delete(ctx: Ctx, args: argparse.Namespace) -> int:
@@ -562,6 +565,11 @@ def build_parser(t: Translator, err: Any = None) -> argparse.ArgumentParser:
 
 
 # --- entry point -----------------------------------------------------------------------------
+
+
+def run() -> None:
+    """Entry point for ``python -m zipapp``, which ignores return values."""
+    sys.exit(main())
 
 
 def main(

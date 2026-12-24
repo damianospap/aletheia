@@ -256,24 +256,22 @@ class ServiceTests(unittest.TestCase):
             "sms")
         return cid
 
-    def test_publication_check_finds_personal_data_inside_links(self):
-        cid = self._leaky_case()
-        leaks = self.svc.publication_leaks(cid)
-        found = {lk.type for lk in leaks}
-        self.assertTrue({"phone", "iban", "handle"} <= found, found)
-        self.assertNotIn("email", found)  # the standalone email is masked correctly
-        phone = next(lk for lk in leaks if lk.type == "phone")
-        self.assertTrue(any("wa.me" in u for u in phone.where))
-        self.assertNotIn("6912345678", phone.masked)
-
-    def test_publication_check_scans_values_that_exist_only_inside_a_link(self):
-        cid = self.new_case()
+    def test_publication_drops_personal_data_that_sits_inside_links(self):
+        self.assertEqual(self.svc.publication_leaks(self._leaky_case()), [])
+        cid = self.new_case("links only")
         self.svc.add_text(cid, "unsubscribe: https://evil.example/u?email=jane.doe@gmail.com&tel=%2B306987654321", "mail")
-        self.assertFalse({i.type for i in self.svc.indicators(cid)} & {"email", "phone"})  # never listed on their own
-        leaks = {(lk.type, lk.masked): lk for lk in self.svc.publication_leaks(cid)}
-        self.assertEqual({t for t, _ in leaks}, {"email", "phone"})
-        self.assertTrue(all(lk.where and "evil.example" in lk.where[0] for lk in leaks.values()))
-        self.assertEqual(self.svc.publication_leaks(cid, reveal={"email", "phone"}), [])
+        self.assertEqual(self.svc.publication_leaks(cid), [])
+
+    def test_publication_check_still_finds_values_that_would_be_published(self):
+        cid = self.service_case_with_title("call from +306912345678")
+        leaks = self.svc.publication_leaks(cid)
+        self.assertEqual([lk.type for lk in leaks], ["phone"])
+        self.assertNotIn("6912345678", leaks[0].masked)
+
+    def service_case_with_title(self, title):
+        cid = self.new_case(title)
+        self.svc.add_text(cid, "they rang from +306912345678", "sms")
+        return cid
 
     def test_publication_check_respects_reveal_and_clean_cases(self):
         cid = self._leaky_case()

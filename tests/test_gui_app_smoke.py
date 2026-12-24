@@ -343,9 +343,9 @@ class Export(SmokeBase):
         self.assertFalse(list((self.service.cache_dir()).glob("export-*")))  # temporary bundle removed
         self.assertIsNotNone(page)
 
-    def test_publication_export_warns_about_data_inside_links(self):
-        cid = self.service.create_case("leaky", "victim-report", accepted_aup=True)
-        self.service.add_text(cid, "Write me on https://wa.me/306912345678 or pay https://evil.example/p?iban=GR1601101250000000012300695", "sms")
+    def test_publication_export_warns_about_data_that_would_be_published(self):
+        cid = self.service.create_case("caller +306912345678", "victim-report", accepted_aup=True)
+        self.service.add_text(cid, "they rang from +306912345678", "sms")
         win = self.window()
         page = self.open_first_case(win)
         page.export_page.profile._props["selected"] = 1
@@ -356,7 +356,7 @@ class Export(SmokeBase):
         gtk_fakes.pump(win)
         alert = self.latest_alert()
         self.assertEqual(alert._args[0], "Personal data would be published")
-        self.assertIn("wa.me", alert._args[1])
+        self.assertNotIn("6912345678", alert._args[1])  # shown masked
         alert.emit("response", "cancel")
         self.assertEqual(gtk_fakes.find_all("Gtk.FileDialog", since=mark), [])  # nothing is written
         self.click(label="Export bundle…")
@@ -369,8 +369,8 @@ class Export(SmokeBase):
         self.assertTrue(zipfile.is_zipfile(target))
 
     def test_check_button_lists_unmasked_values(self):
-        cid = self.service.create_case("leaky", "victim-report", accepted_aup=True)
-        self.service.add_text(cid, "pay https://evil.example/p?email=jane.doe@gmail.com", "sms")
+        cid = self.service.create_case("mail from jane.doe@gmail.com", "victim-report", accepted_aup=True)
+        self.service.add_text(cid, "write to jane.doe@gmail.com", "sms")
         win = self.window()
         page = self.open_first_case(win)
         page.export_page.run_check()

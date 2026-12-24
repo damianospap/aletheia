@@ -18,7 +18,8 @@
 "error.validation.url" = "Not a valid URL: {url}"
 "error.validation.domain" = "Not a valid domain name: {value}"
 "error.input_too_large" = "The input is too large ({size} bytes; the limit is {limit})."
-"error.out_exists" = "The output path already exists: {path} (use --force to replace it)."
+"error.out_exists" = "The output path already exists: {path} (--force replaces it only if it is an earlier Aletheia bundle)."
+"error.out_not_bundle" = "Not replaced: {path} is not an Aletheia bundle, or it holds something the bundle does not list. Nothing was deleted. Choose another output path, or move your files out first."
 "error.export.format" = "Unrecognised or unreadable export: {detail}"
 "error.export.unsafe_archive" = "The archive contains an unsafe or oversized entry ({name}) and was rejected."
 "error.pack.invalid" = "Rule pack error in {path}: {detail}"
@@ -67,6 +68,7 @@
 "msg.verify.ok" = "Integrity verified: {entries} audit entries and {evidence} evidence files are consistent."
 "msg.verify.fail" = "Integrity check FAILED ({count} problems):"
 "msg.export.done" = "Exported to {path}"
+"msg.export.damaged" = "Exported to {path}, but the case FAILED its integrity check. Do not hand this over without explaining the failure; run 'case verify' for details."
 "msg.reveal_warning" = "Revealing personal data types in a publication report: {types}. This choice is recorded in the audit log."
 "msg.extract.none" = "No indicators found."
 "msg.derived" = "derived"
@@ -170,7 +172,7 @@
 "col.evidence" = "Evidence"
 
 "bundle.verify_text" = """HOW TO VERIFY THIS BUNDLE
-1. Easiest: run  python3 verify.py  in this folder (Windows, macOS, Linux and Termux; needs only Python 3.6 or newer).
+1. Best: run tools/verify.py from the Aletheia repository (not the copy inside this folder, which anyone who changes the bundle could also change):  python3 verify.py BUNDLE SAVED_AUDIT_HEAD  (Python 3.6 or newer).
 2. Manually: compare each file's SHA-256 with manifest.json (Linux: sha256sum FILE; macOS: shasum -a 256 FILE; Windows: certutil -hashfile FILE SHA256).
 3. Keep a copy of the audit head hash printed in the report somewhere independent (email it to yourself, publish it or timestamp it). It proves this bundle existed in this form at that time."""
 
@@ -215,7 +217,7 @@
 "help.opt.profile" = "handover (complete) or publication (personal data masked)"
 "help.opt.report_lang" = "report language"
 "help.opt.zip" = "write a ZIP file instead of a folder"
-"help.opt.force" = "replace an existing output"
+"help.opt.force" = "replace an earlier Aletheia bundle at the output path"
 "help.opt.reveal" = "comma-separated personal data types to unmask in a publication report (audited)"
 "help.opt.yes" = "confirm"
 "help.opt.evidence" = "analyse only this evidence id"

@@ -291,7 +291,9 @@ def _personal_inside(text: str) -> list[tuple[str, str]]:
             continue
     for _s, _e, raw in _phones.find_phones(plain):
         try:
-            found.append(("phone", _phones.normalize_phone(raw, "GR").e164))
+            info = _phones.normalize_phone(raw, "GR")
+            if info is not None:
+                found.append(("phone", info.e164))
         except ValidationError:
             continue
     return found
@@ -332,13 +334,13 @@ class Service:
             return clean_text(exc.localized(self.t), limit=600)
         return clean_text(f"{self.t('error.internal', kind=exc.__class__.__name__)}", limit=300)
 
-    def _run(self, *argv: str, stdin_text: str = "") -> CliResult:
+    def _run(self, *argv: str, stdin_text: str = "", accept: tuple[int, ...] = (0,)) -> CliResult:
         out, err = io.StringIO(), io.StringIO()
         env = dict(self._env)
         env["ALETHEIA_ACTOR"] = self.actor
         rc = cli.main(["--home", str(self.home), "--lang", self.lang, "--json", *argv], stdin=io.StringIO(stdin_text),
                       stdout=out, stderr=err, env=env, client_factory=self._client_factory)
-        if rc != 0:
+        if rc not in accept:
             raise _parse_error(err.getvalue(), rc)
         return CliResult(rc, _parse_json_object(out.getvalue()), out.getvalue(), err.getvalue())
 
@@ -539,7 +541,10 @@ class Service:
         if revealed:
             argv.append(_flag("reveal", ",".join(revealed)))
         try:
-            data = self._run(*argv).data
+            result = self._run(*argv, accept=(0, 4))  # 4: the files were written, but the case is damaged
+            data = result.data
+            if not data:  # 4 without a result means nothing was written
+                raise _parse_error(result.err, result.rc)
         except BaseException:
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise

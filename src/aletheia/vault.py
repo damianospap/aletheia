@@ -352,6 +352,8 @@ class Case:
                 final = self._blob_path(digest)
                 deduplicated = final.exists()
                 if deduplicated:
+                    if sha256_file(final)[0] != digest:
+                        raise VaultIntegrityError(detail=f"stored evidence file {digest[:12]} is damaged; nothing was added")
                     os.unlink(tmp)
                 else:
                     final.parent.mkdir(parents=True, exist_ok=True)
@@ -375,7 +377,8 @@ class Case:
                 )
                 self._append_audit(conn, "evidence.add", {
                     "id": ev_id, "kind": kind, "sha256": digest, "size": size, "source": source, "method": method,
-                    "exposure": str(exposure), "deduplicated": deduplicated,
+                    "exposure": str(exposure), "deduplicated": deduplicated, "media_type": media_type,
+                    "collected_at": collected,
                 })
             return EvidenceRecord(ev_id, seq, kind, digest, size, media_type, source, method, str(exposure),
                                   collected, note, meta)
@@ -436,9 +439,17 @@ class Case:
                     by_type[str(match.type)] = by_type.get(str(match.type), 0) + 1
             self._append_audit(conn, "indicators.extract", {
                 "evidence_id": evidence_id, "extractor_version": extractor_version, "inserted": inserted,
-                "by_type": by_type,
+                "by_type": by_type, "digest": self._observation_digest(conn, evidence_id),
             })
         return inserted
+
+    @staticmethod
+    def _observation_digest(conn: sqlite3.Connection, evidence_id: str) -> str:
+        """A fingerprint of what was found in one item, so later edits to it can be detected."""
+        rows = conn.execute(
+            "SELECT i.type, i.value, o.start_off, o.raw FROM observation o JOIN indicator i ON i.id = o.indicator_id"
+            " WHERE o.evidence_id = ? ORDER BY i.type, i.value, o.start_off, o.raw", (evidence_id,)).fetchall()
+        return hashlib.sha256(canonical_json([list(row) for row in rows])).hexdigest()
 
     def list_indicators(self) -> list[IndicatorRow]:
         out = []
@@ -514,6 +525,8 @@ class Case:
         prev, expect, entries, head = GENESIS, 1, 0, None
         audit_ev: dict[str, dict[str, Any]] = {}
         audit_an: dict[int, dict[str, Any]] = {}
+        audit_found: dict[str, str | None] = {}
+        created: dict[str, Any] = {}
         try:
             audit_rows = conn.execute(
                 "SELECT seq, ts, actor, action, payload, prev_hash, entry_hash FROM audit ORDER BY seq").fetchall()
@@ -539,15 +552,28 @@ class Case:
                 audit_ev[payload.get("id", "")] = payload
             elif action == "analysis.save" and isinstance(payload, dict):
                 audit_an[int(payload.get("id", -1))] = payload
+            elif action == "indicators.extract" and isinstance(payload, dict):
+                audit_found[str(payload.get("evidence_id"))] = payload.get("digest")
+            elif action == "case.create" and isinstance(payload, dict):
+                created = payload
             prev, expect, head = stored, seq + 1, {"seq": seq, "entry_hash": stored}
 
-        evidence = self.list_evidence() if not any(i.code == "DB_UNREADABLE" for i in issues) else []
+        try:
+            evidence = self.list_evidence() if not any(i.code == "DB_UNREADABLE" for i in issues) else []
+            analyses = self.list_analyses() if not any(i.code == "DB_UNREADABLE" for i in issues) else []
+            meta = self.meta()
+        except (ValueError, TypeError, sqlite3.DatabaseError) as exc:
+            add("DB_UNREADABLE", str(exc)[:300])
+            return VerifyReport(False, issues, head, entries, 0)
+        if created and (meta.get("title"), meta.get("purpose")) != (created.get("title"), created.get("purpose")):
+            add("CASE_DETAILS_MODIFIED", "title or purpose differs from the audit log")
         known: set[str] = set()
         for ev in evidence:
             a = audit_ev.pop(ev.id, None)
             if a is None:
                 add("EVIDENCE_NOT_IN_AUDIT", f"{ev.id} has no audit entry")
-            elif (a.get("sha256"), a.get("size"), a.get("source"), a.get("kind")) != (ev.sha256, ev.size, ev.source, ev.kind):
+            elif any(key in a and a[key] != getattr(ev, key) for key in
+                     ("sha256", "size", "source", "kind", "method", "exposure", "media_type", "collected_at")):
                 add("EVIDENCE_AUDIT_MISMATCH", f"{ev.id} differs from its audit entry")
             known.add(ev.sha256)
             path = self._blob_path(ev.sha256)
@@ -560,13 +586,26 @@ class Case:
         for ev_id in audit_ev:
             add("EVIDENCE_MISSING_FROM_DB", f"{ev_id} is in the audit log but not in the database")
 
-        for a in self.list_analyses():
-            entry = audit_an.get(a["id"])
+        for a in analyses:
+            entry = audit_an.pop(a["id"], None)
             result_hash = hashlib.sha256(canonical_json(a["result"])).hexdigest()
             if entry is None:
                 add("ANALYSIS_NOT_IN_AUDIT", f"analysis {a['id']}")
             elif entry.get("result_sha256") != result_hash:
                 add("ANALYSIS_MODIFIED", f"analysis {a['id']} ({a['kind']}) was changed after it was recorded")
+
+        for analysis_id in audit_an:
+            add("ANALYSIS_MISSING_FROM_DB", f"analysis {analysis_id} is in the audit log but not in the database")
+
+        observed = {row[0] for row in conn.execute("SELECT DISTINCT evidence_id FROM observation")}
+        uncovered = 0
+        for ev_id in sorted(observed | set(audit_found)):
+            if ev_id in audit_found and audit_found[ev_id] is None:
+                uncovered += 1  # recorded by an earlier version, which kept no fingerprint
+            elif audit_found.get(ev_id) != self._observation_digest(conn, ev_id):
+                add("INDICATORS_MODIFIED", f"identifiers for {ev_id} differ from what was recorded")
+        if uncovered:
+            add("INDICATORS_NOT_COVERED", f"{uncovered} item(s) predate identifier fingerprints", "warning")
 
         if self.blobs.is_dir():
             for sub in self.blobs.iterdir():

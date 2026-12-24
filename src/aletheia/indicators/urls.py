@@ -7,7 +7,6 @@ and internationalised look-alike domains. Nothing here performs any network acce
 
 from __future__ import annotations
 
-import html
 import ipaddress
 import re
 import unicodedata
@@ -139,9 +138,14 @@ def _shim_target(host: str, path: str, pairs: list[tuple[str, str]]) -> str | No
     return None
 
 
+# Only a complete "&amp;" left over from HTML is decoded. General entity decoding would turn
+# "&region=" into "®ion=" and silently change the address being recorded.
+_ESCAPED_AMPERSAND = re.compile(r"&(?:amp|#38|#x26);", re.IGNORECASE)
+
+
 def parse_url(raw: str, *, _depth: int = 0) -> UrlInfo:
     """Parse and canonicalise an absolute URL. Raises ``ValidationError`` when unusable."""
-    s = html.unescape(refang(raw.strip()))
+    s = _ESCAPED_AMPERSAND.sub("&", refang(raw.strip()))
     if "://" not in s:
         raise ValidationError(key="error.validation.url", url=raw)
     try:

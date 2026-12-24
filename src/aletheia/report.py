@@ -12,10 +12,13 @@ hostile evidence (``<script>`` in a captured page) cannot inject markup into the
 
 from __future__ import annotations
 
+import re
+
 import html
 import json
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import AUP_VERSION, __version__
 from .correlate import correlate
@@ -40,7 +43,11 @@ def build_model(
     verify = case.verify()
     masked_types = set() if profile is ReportProfile.HANDOVER else {t.value for t in PERSONAL_TYPES} - set(reveal)
 
+    publication = profile is ReportProfile.PUBLICATION
+
     def show(itype: str, value: str) -> str:
+        if publication and itype == "url":  # paths and queries can carry phones, e-mails or names
+            return _site_only(value)
         return mask_value(itype, value) if itype in masked_types else value
 
     meta = case.meta()
@@ -80,7 +87,7 @@ def build_model(
     timeline.sort(key=lambda e: e.get("ts", ""))
 
     evidence = [{
-        "id": e.id, "kind": e.kind, "source": e.source if profile is ReportProfile.HANDOVER or e.kind.startswith("http")
+        "id": e.id, "kind": e.kind, "source": e.source if not publication else _site_only(e.source) if e.kind.startswith("http")
         else "(withheld)", "method": e.method, "exposure": e.exposure, "collected_at": e.collected_at,
         "sha256": e.sha256, "size": e.size, "media_type": e.media_type,
     } for e in case.list_evidence()]
@@ -109,8 +116,31 @@ def build_model(
 # --- Markdown --------------------------------------------------------------------------------
 
 
+def _site_only(url: str) -> str:
+    """Scheme and host of a URL; everything that could identify a person is dropped."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return "(withheld)"
+    if not parts.scheme or not host:
+        return "(withheld)"
+    rest = "/…" if parts.path.strip("/") or parts.query or parts.fragment else ""
+    return f"{parts.scheme}://{host}{rest}"
+
+
+def _one_line(s: Any) -> str:
+    return str(s).replace("\n", " ").replace("\r", " ")
+
+
 def _md(s: Any) -> str:
-    return str(s).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+    """Escape text for Markdown prose, so evidence can never add images, links or HTML."""
+    return re.sub(r"([\\`*_\[\]<>|!])", r"\\\1", _one_line(s))
+
+
+def _code(s: Any) -> str:
+    """Text for inside a backtick code span, where backslash escapes do not work."""
+    return _one_line(s).replace("`", "'").replace("|", "\\|")
 
 
 def _lab(t: Translator, prefix: str, value: str) -> str:
@@ -163,7 +193,7 @@ def render_markdown(model: dict[str, Any], t: Translator) -> str:
             extra = ""
             if "ig_post_time" in i:
                 extra = f" ({t('report.ig_time')}: {i['ig_post_time']['created_at']})"
-            add(f"| {i['type']} | `{_md(i['value'])}`{extra} | {t('confidence.' + i['confidence'])} | {i['observations']}"
+            add(f"| {i['type']} | `{_code(i['value'])}`{extra} | {t('confidence.' + i['confidence'])} | {i['observations']}"
                 f" | {', '.join(i['evidence_ids'])} |")
     else:
         add(t("report.none"))
@@ -175,7 +205,7 @@ def render_markdown(model: dict[str, Any], t: Translator) -> str:
         for c in corr["clusters"]:
             add(f"- **{t('report.cluster')} {c['id']}** ({t('confidence.' + c['confidence'])}): {', '.join(c['evidence_ids'])}")
             for s in c["shared"]:
-                add(f"  - {s['type']}: `{_md(s['value'])}` ({s['evidence_count']})")
+                add(f"  - {s['type']}: `{_code(s['value'])}` ({s['evidence_count']})")
     else:
         add(t("report.none"))
     add("")
@@ -195,7 +225,7 @@ def render_markdown(model: dict[str, Any], t: Translator) -> str:
         for d in model["domains"]:
             flags = [k for k in ("idn", "mixed_script") if d.get(k)]
             flag_text = ", ".join(t("flag." + f) for f in flags) or "-"
-            add(f"- `{_md(d['domain'])}`: {flag_text}")
+            add(f"- `{_code(d['domain'])}`: {flag_text}")
             for la in d.get("lookalikes", []):
                 add(f"  - {t('report.lookalike', brand=_md(la['brand']), official=_md(la['official']), kind=t('lookalike.' + la['kind']))}")
             rd = d.get("rdap")

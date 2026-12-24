@@ -232,6 +232,14 @@ class ExportCommandTests(CliTestCase):
         self.assertEqual((code, "E_OUT_EXISTS" in err), (2, True))
         self.assertEqual(self.run_cli("case", "export", self.cid, "--out", str(out_dir), "--force")[0], 0)
 
+    def test_export_force_does_not_delete_an_unrelated_folder(self):
+        victim = self.tmp_path("documents")
+        victim.mkdir()
+        (victim / "thesis.txt").write_text("irreplaceable")
+        code, out, err = self.run_cli("case", "export", self.cid, "--out", str(victim), "--force")
+        self.assertEqual((code, "E_OUT_NOT_BUNDLE" in err), (2, True), err)
+        self.assertEqual((victim / "thesis.txt").read_text(), "irreplaceable")
+
     def test_single_language_zip(self):
         z = self.tmp_path("pack.zip")
         code, out, _ = self.run_cli("--json", "case", "export", self.cid, "--out", str(z), "--zip", "--report-lang", "el")
@@ -433,7 +441,7 @@ class SubprocessAndPackagingTests(unittest.TestCase):
 
             shutil.copytree(SRC / "aletheia", staging / "aletheia", ignore=shutil.ignore_patterns("__pycache__"))
             target = Path(tmp) / "aletheia.pyz"
-            zipapp.create_archive(staging, target, main="aletheia.cli:main", compressed=True)
+            zipapp.create_archive(staging, target, main="aletheia.cli:run", compressed=True)
             home = Path(tmp) / "home"
             env = {"ALETHEIA_HOME": str(home), "PYTHONPATH": ""}
             proc = self.run_module(str(target), "--lang", "el", "triage", "--text", SCAM, env_extra=env)

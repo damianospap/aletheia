@@ -263,7 +263,7 @@ class MainWindow(Adw.ApplicationWindow):
             spinner.set_visible(busy)
         self.set_cursor_from_name("progress" if busy else None)
 
-    def run_async(self, work, done, *, busy=True):
+    def run_async(self, work, done, *, busy=True, failed=None):
         """Run ``work`` in a thread; call ``done(result)`` on the main loop. Errors become a localised dialog."""
         if busy:
             self._set_busy(+1)
@@ -272,7 +272,7 @@ class MainWindow(Adw.ApplicationWindow):
             try:
                 result = work()
             except BaseException as exc:  # noqa: BLE001 - shown to the person, never swallowed
-                GLib.idle_add(self._finish_error, exc, busy)
+                GLib.idle_add(self._finish_error, exc, busy, failed)
             else:
                 GLib.idle_add(self._finish_ok, done, result, busy)
 
@@ -288,9 +288,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.error(self.S("error.heading"))
         return False
 
-    def _finish_error(self, exc, busy):
+    def _finish_error(self, exc, busy, failed=None):
         if busy:
             self._set_busy(-1)
+        if failed is not None:
+            failed()
         self.error(self.service.describe_error(exc))
         return False
 
@@ -508,11 +510,18 @@ class CasePage(Adw.NavigationPage):
         def done(view):
             self._integrity = view
             self.overview.show_integrity(view)
+            self.banner.set_title(self.S("verify.bad"))
             self.banner.set_revealed(not view.ok)
             if not quiet:
                 self.win.toast(self.S("verify.ok" if view.ok else "verify.bad"))
 
-        self.win.run_async(lambda: self.service.verify(self.case_id), done, busy=not quiet)
+        def failed():  # a check that could not run must never look like a pending or passed one
+            self._integrity = None
+            self.overview.show_unchecked()
+            self.banner.set_title(self.S("verify.unknown"))
+            self.banner.set_revealed(True)
+
+        self.win.run_async(lambda: self.service.verify(self.case_id), done, busy=not quiet, failed=failed)
 
     @property
     def integrity_ok(self):
@@ -784,12 +793,19 @@ class OverviewPage:
     def show_link_count(self, n):
         self.stat_links.set_label(str(n))
 
+    def show_unchecked(self):
+        for stale in ("aletheia-badge-ok", "aletheia-badge-mute"):
+            self.integrity_badge.remove_css_class(stale)
+        self.integrity_badge.add_css_class("aletheia-badge-bad")
+        self.integrity_badge.set_label(self.S("badge.unknown"))
+        self.integrity_row.set_subtitle(self.S("verify.unknown"))
+
     def show_integrity(self, view):
         S = self.S
         for row in self._issue_rows:
             self.integrity_group.remove(row)
         self._issue_rows = []
-        for stale in ("aletheia-badge-ok", "aletheia-badge-bad"):
+        for stale in ("aletheia-badge-ok", "aletheia-badge-bad", "aletheia-badge-mute"):
             self.integrity_badge.remove_css_class(stale)
         self.integrity_badge.add_css_class("aletheia-badge-ok" if view.ok else "aletheia-badge-bad")
         self.integrity_badge.set_label(S("badge.ok" if view.ok else "badge.bad"))

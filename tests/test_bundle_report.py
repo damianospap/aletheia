@@ -115,8 +115,11 @@ class HandoverBundleTests(BundleTestCase):
         with self.assertRaises(errors.OutputExistsError):
             self.export("keep")
         (path / "marker").write_text("x")
+        with self.assertRaises(errors.OutputNotBundleError):
+            self.export("keep", force=True)  # a file the bundle does not list is someone's work
+        self.assertTrue((path / "marker").exists())
+        (path / "marker").unlink()
         self.export("keep", force=True)
-        self.assertFalse((path / "marker").exists())
         self.assertEqual([p.name for p in path.parent.iterdir() if p.name.startswith(".aletheia-export")], [])
 
     def test_failed_export_leaves_nothing_behind_and_keeps_old_output(self):
@@ -126,6 +129,149 @@ class HandoverBundleTests(BundleTestCase):
                 bundle.export_bundle(self.case, dest, profile=ReportProfile.HANDOVER, langs=["en-US"], now=self.now)
         self.assertFalse(dest.exists())
         self.assertEqual([p.name for p in dest.parent.iterdir() if p.name.startswith(".aletheia-export")], [])
+
+    # --force must never destroy anything but an earlier bundle.
+
+    def snapshot(self, root: Path) -> dict[str, bytes]:
+        return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+    def leftovers(self, parent: Path) -> list[str]:
+        return sorted(p.name for p in parent.iterdir() if p.name.startswith(".aletheia-"))
+
+    def assert_force_refused(self, name: str, **kw) -> None:
+        with self.assertRaises(errors.OutputNotBundleError):
+            self.export(name, force=True, **kw)
+
+    def test_force_leaves_an_unrelated_folder_alone(self):
+        victim = self.tmp_path("documents")
+        (victim / "photos").mkdir(parents=True)
+        (victim / "thesis.txt").write_text("irreplaceable")
+        (victim / "photos" / "a.jpg").write_bytes(b"jpg")
+        before = self.snapshot(victim)
+        self.assert_force_refused("documents")
+        self.assertEqual(self.snapshot(victim), before)
+        self.assertEqual(self.leftovers(victim.parent), [])
+
+    def test_force_leaves_a_folder_with_an_unrelated_manifest_alone(self):
+        victim = self.tmp_path("addon")
+        victim.mkdir()
+        (victim / "manifest.json").write_text('{"name": "browser add-on", "version": "1"}')
+        self.assert_force_refused("addon")
+        self.assertEqual([p.name for p in victim.iterdir()], ["manifest.json"])
+        (victim / "manifest.json").write_text('{"format": "aletheia-bundle/99", "files": {}, "evidence": []}')
+        self.assert_force_refused("addon")  # a format this version does not know is left alone too
+        self.assertEqual([p.name for p in victim.iterdir()], ["manifest.json"])
+
+    def test_force_leaves_an_unrelated_file_alone(self):
+        letter = self.tmp_path("letter.docx")
+        letter.write_bytes(b"my letter")
+        archive = self.tmp_path("archive.zip")
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("holiday.txt", "x")
+        for victim, as_zip in ((letter, False), (archive, True)):
+            before = victim.read_bytes()
+            self.assert_force_refused(victim.name, as_zip=as_zip)
+            self.assertEqual(victim.read_bytes(), before)
+
+    def test_force_leaves_a_bundle_with_added_content_alone(self):
+        for name, extra in (("a", "notes.txt"), ("b", "evidence/scan.png"), ("c", "drafts")):
+            path, _ = self.export(name)
+            (path / extra).mkdir() if extra == "drafts" else (path / extra).write_text("mine")
+            self.assert_force_refused(name)
+            self.assertTrue((path / extra).exists() and (path / "manifest.json").is_file())
+        packed, _ = self.export("d.zip", as_zip=True)
+        with zipfile.ZipFile(packed, "a") as zf:
+            zf.writestr("notes.txt", "mine")
+        before = packed.read_bytes()
+        self.assert_force_refused("d.zip", as_zip=True)
+        self.assertEqual(packed.read_bytes(), before)
+
+    def test_force_refuses_a_symbolic_link(self):
+        real, _ = self.export("real")
+        link = self.tmp_path("link")
+        link.symlink_to(real, target_is_directory=True)
+        before = self.snapshot(real)
+        self.assert_force_refused("link")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.snapshot(real), before)
+
+    def test_force_replaces_an_earlier_bundle_or_an_empty_folder(self):
+        path, _ = self.export("again")
+        self.export("again", force=True)
+        self.assertTrue((path / "manifest.json").is_file())
+        packed, _ = self.export("p.zip", as_zip=True)
+        for as_zip in (True, False, True):  # either form may replace the other
+            self.export("p.zip", as_zip=as_zip, force=True)
+            self.assertEqual(zipfile.is_zipfile(packed) if as_zip else packed.is_dir(), True)
+        self.tmp_path("empty").mkdir()
+        empty, _ = self.export("empty", force=True)
+        self.assertTrue((empty / "manifest.json").is_file())
+        self.assertEqual(self.leftovers(empty.parent), [])
+
+    def test_failed_forced_export_keeps_the_old_bundle(self):
+        path, _ = self.export("old")
+        before = self.snapshot(path)
+        with mock.patch.object(bundle, "render_html", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.export("old", force=True)
+        self.assertEqual(self.snapshot(path), before)
+        self.assertEqual(self.leftovers(path.parent), [])
+
+    def test_failed_swap_restores_the_old_bundle(self):
+        path, _ = self.export("swap")
+        before = self.snapshot(path)
+        real_replace = os.replace
+
+        def fail_moving_the_new_bundle_in(src, dst):
+            if Path(dst) == path and ".aletheia-old-" not in str(src):
+                raise OSError("simulated disk trouble")
+            real_replace(src, dst)
+
+        with mock.patch.object(bundle.os, "replace", fail_moving_the_new_bundle_in):
+            with self.assertRaises(OSError):
+                self.export("swap", force=True)
+        self.assertEqual(self.snapshot(path), before)
+        self.assertEqual(self.leftovers(path.parent), [])
+
+    def test_file_added_while_exporting_is_not_deleted(self):
+        path, _ = self.export("busy")
+        original = bundle.build_model
+
+        def add_a_note_then_build(*args, **kwargs):
+            (path / "notes.txt").write_text("added while exporting")
+            return original(*args, **kwargs)
+
+        with mock.patch.object(bundle, "build_model", add_a_note_then_build):
+            self.assert_force_refused("busy")
+        self.assertEqual((path / "notes.txt").read_text(), "added while exporting")
+        self.assertTrue((path / "manifest.json").is_file())
+        self.assertEqual(self.leftovers(path.parent), [])
+
+    def test_force_works_when_the_destination_is_the_current_folder(self):
+        path, _ = self.export("here")
+        previous = os.getcwd()
+        os.chdir(path)
+        try:
+            bundle.export_bundle(self.case, Path("."), profile=ReportProfile.HANDOVER, langs=["en-US"],
+                                 now=self.now, force=True)
+        finally:
+            os.chdir(previous)
+        self.assertTrue((path / "manifest.json").is_file())
+        self.assertEqual(self.leftovers(path.parent), [])
+
+    def test_file_appearing_during_an_unforced_export_is_not_overwritten(self):
+        dest = self.tmp_path("late.zip")
+        original = bundle.build_model
+
+        def create_it_then_build(*args, **kwargs):
+            dest.write_bytes(b"someone else's file")
+            return original(*args, **kwargs)
+
+        with mock.patch.object(bundle, "build_model", create_it_then_build):
+            with self.assertRaises(errors.OutputExistsError):
+                self.export("late.zip", as_zip=True)
+        self.assertEqual(dest.read_bytes(), b"someone else's file")
+        self.assertEqual(self.leftovers(dest.parent), [])
 
     def test_export_refuses_a_corrupted_evidence_file(self):
         (ev,) = self.case.list_evidence()
@@ -184,7 +330,7 @@ class ReportContentTests(BundleTestCase):
 
     def test_markdown_pipes_do_not_break_tables(self):
         md = report.render_markdown(self.model(), Translator("en-US"))
-        self.assertIn("Υπόθεση <b>απάτης</b> \\| δοκιμή", md)
+        self.assertIn("Υπόθεση \\<b\\>απάτης\\</b\\> \\| δοκιμή", md)  # HTML in a title stays inert
         for line in md.splitlines():
             if line.startswith("| E0001"):
                 self.assertEqual(line.replace("\\|", "").count("|"), 8)

@@ -83,7 +83,7 @@ def resolve_home(override: str | os.PathLike[str] | None = None, env: Mapping[st
     env = os.environ if env is None else env
     chosen = override or env.get("ALETHEIA_HOME")
     if chosen:
-        return Path(chosen).expanduser()
+        return Path(chosen).expanduser().absolute()
     return default_home(env, detect_system(env), Path.home())
 
 

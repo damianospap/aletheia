@@ -57,6 +57,11 @@ class OutputExistsError(UsageError):
     key = "error.out_exists"
 
 
+class OutputNotBundleError(UsageError):
+    code = "E_OUT_NOT_BUNDLE"
+    key = "error.out_not_bundle"
+
+
 class ValidationError(AletheiaError):
     code = "E_VALIDATION"
     key = "error.validation"
