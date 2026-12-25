@@ -95,3 +95,139 @@ weight = 2
 pattern = '''(?:μην|να\s+μην)\s+(?:πεις|πειτε|ενημερωσ\w+|μοιραστ\w+)[^.\n]{0,30}(?:κανεναν|τραπεζα|οικογενεια)|(?:κρατησε|κρατηστε)\s+το\s+μυστικο'''
 explain_en = "Asks you to keep it secret from family or your bank"
 explain_el = "Ζητά να το κρατήσετε μυστικό από την οικογένεια ή την τράπεζά σας"
+
+[[rule]]
+id = "el.v2.violence"
+category = "violence"
+weight = 5
+pattern = 'θα (σε|σασ) (σκοτωσ\w*|σφαξ\w*|δειρ\w*|χτυπησ\w*|καψ\w*|λιωσ\w*|τελειωσ\w*|βρω|βρουμε|κανονισ\w*)|ξερω που (μενεισ|μενετε|δουλευεισ|δουλευετε|εισαι)|θα το (μετανιωσ|πληρωσ)\w*|προσεχε την πλατη|θα (πεθανεισ|πεθανετε)|τα παιδια σου.{0,30}(θα|προσεχ)'
+explain_en = "A threat of harm. Take it seriously and keep the message."
+explain_el = "Απειλή βίας. Πάρτε τη σοβαρά και κρατήστε το μήνυμα."
+
+[[rule]]
+id = "el.v2.extortion"
+category = "extortion"
+weight = 5
+pattern = '(σε|σασ) (κατεγραψα|βιντεοσκοπησα|χακαρα|παρακολουθω)|εχω (τισ |τα |το )?(φωτογραφι|βιντεο|γυμν)|(θα )?(στειλω|ανεβασω|δημοσιευσω|κοινοποιησω|διαρρευσω).{0,50}(βιντεο|φωτο|γυμν|επαφεσ|φιλουσ|οικογενεια)'
+explain_en = "Blackmail: threatening to share private material."
+explain_el = "Εκβιασμός: απειλή δημοσίευσης ιδιωτικού υλικού."
+
+[[rule]]
+id = "el.v2.family"
+category = "family_impersonation"
+weight = 4
+pattern = '(μαμα|μπαμπα|γιαγια|παππου).{0,80}(νεο (μου )?(αριθμο|νουμερο|κινητο)|χαλασε (το )?(κινητο|τηλεφωνο)|εχασα (το )?(κινητο|τηλεφωνο))|εγω ειμαι.{0,60}(χαλασε|εχασα).{0,30}|(νεοσ αριθμοσ|νεο μου νουμερο|χαλασε το (παλιο|κινητο)).{0,120}(στειλ|βαλ|πληρω|χρηματα|ευρω|[0-9]{2,4})'
+explain_en = "Someone posing as family from a new number and asking for money."
+explain_el = "Κάποιος παριστάνει συγγενή από νέο αριθμό και ζητά χρήματα."
+
+[[rule]]
+id = "el.v2.money"
+category = "money_request"
+weight = 3
+pattern = '(στειλ|στειλε|στειλτε|βαλε|βαλτε|καταθεσ|μεταφερ|πληρωσ|δανεισ)\w*.{0,30}?([0-9]{2,}|χρηματα|λεφτα|ευρω|€)|western union|moneygram'
+explain_en = "Asks you to send money."
+explain_el = "Σας ζητά να στείλετε χρήματα."
+
+[[rule]]
+id = "el.v2.codes"
+category = "credential"
+weight = 4
+pattern = '(πει|πεσ|στειλ|δωσ|προωθησ|πληκτρολογησ|καταχωρ|συμπληρωσ|επιβεβαιω)\w*.{0,40}(κωδικ|συνθηματικ|pin\b|otp)|(επαληθευ|επιβεβαιω|ενημερω|ξεκλειδω|ταυτοποι)\w*.{0,30}(λογαριασμ|στοιχει|ταυτοτητ)'
+explain_en = "Asks for a code, password or account verification."
+explain_el = "Ζητά κωδικό, συνθηματικό ή επαλήθευση λογαριασμού."
+
+[[rule]]
+id = "el.v2.card"
+category = "card_data"
+weight = 5
+pattern = '(καταχωρ|συμπληρωσ|βαλ|δωσ|στειλ|επιβεβαιω|ενημερω|πληκτρολογησ)\w*.{0,40}(καρτα|cvv|cvc)|στοιχεια (τησ )?(πιστωτικησ |χρεωστικησ )?καρτασ|\bcvv\b'
+explain_en = "Asks for bank card details."
+explain_el = "Ζητά στοιχεία τραπεζικής κάρτας."
+
+[[rule]]
+id = "el.v2.remote"
+category = "remote_access"
+weight = 5
+pattern = 'anydesk|teamviewer|απομακρυσμεν\w+ (προσβαση|ελεγχο|συνδεση)|(εγκαταστ|κατεβασ)\w*.{0,30}(εφαρμογ|προγραμμα)|(υπολογιστησ|κινητο|συσκευη) (σασ|σου).{0,30}(ιο\b|μολυνθ|χακ|παραβιασ)'
+explain_en = "Wants remote access or for you to install something."
+explain_el = "Ζητά απομακρυσμένη πρόσβαση ή να εγκαταστήσετε κάτι."
+
+[[rule]]
+id = "el.v2.invoice"
+category = "invoice_change"
+weight = 5
+pattern = '(αλλαξε|νεοσ).{0,40}(τραπεζικ\w+ )?(λογαριασμοσ|iban)|(λογαριασμο|iban)\w* (μασ|μου).{0,20}αλλαξ'
+explain_en = "Says the payment account has changed: a common invoice fraud."
+explain_el = "Λέει ότι άλλαξε ο λογαριασμός πληρωμής: συχνή απάτη τιμολογίων."
+
+[[rule]]
+id = "el.v2.parcel"
+category = "advance_fee"
+weight = 3
+pattern = '(δεμα|αποστολη|πακετο|παραγγελια)\w*.{0,80}(κρατ|εκκρεμ|αποτυχ|τελωνει|δασμ|τελη|τελοσ|πληρω|επαναποστολ|παραδοθηκε δεν)|(τελη|τελοσ) (επαν)?αποστολ'
+explain_en = "Parcel problem that asks for a fee or action."
+explain_el = "Πρόβλημα με δέμα που ζητά πληρωμή ή ενέργεια."
+
+[[rule]]
+id = "el.v2.job"
+category = "job_scam"
+weight = 3
+pattern = '(κερδισ|κερδιζ|βγαλ)\w*.{0,40}(την ημερα|τη μερα|ημερησια|την εβδομαδα|απο το σπιτι)|ζητουνται ατομα|like σε βιντεο|τελοσ εγγραφησ'
+explain_en = "Easy-money job offer, often asking for a fee."
+explain_el = "Προσφορά εργασίας με εύκολα χρήματα, συχνά με τέλος εγγραφής."
+
+[[rule]]
+id = "el.v2.invest"
+category = "investment"
+weight = 4
+pattern = '(εγγυημεν|σιγουρ)\w* (κερδ|αποδοσ)\w*|trading|διπλασιασ\w* (τα )?(χρηματα|λεφτα)'
+explain_en = "Promises investment returns."
+explain_el = "Υπόσχεται κέρδη από επένδυση."
+
+[[rule]]
+id = "el.v2.refund"
+category = "prize"
+weight = 3
+pattern = '(κερδισατε|κερδισεσ|συγχαρητηρια)|επιστροφη (φορου|χρηματων|ποσου)|δικαιουστε|επιδομα.{0,60}(συνδεσμο|πατηστε|αιτηση)'
+explain_en = "Unexpected prize or refund."
+explain_el = "Απρόσμενο βραβείο ή επιστροφή χρημάτων."
+
+[[rule]]
+id = "el.v2.account"
+category = "account_threat"
+weight = 3
+pattern = '(λογαριασμ|καρτα|σελιδα|προφιλ|παροχη|συνδεση|ρευμα)\w*.{0,50}(αναστ|ανεστ|κλειδ|μπλοκ|περιορισ|απενεργοπ|διαγραφ|διεγραφ|διακοπ|διακοψ)\w*|(αναστ|ανεστ|κλειδω|μπλοκαρ|διακοψ|διαγραψ)\w*.{0,40}(λογαριασμ|καρτα|παροχη)'
+explain_en = "Threatens to close or cut off something of yours."
+explain_el = "Απειλεί να κλείσει ή να διακόψει κάτι δικό σας."
+
+[[rule]]
+id = "el.v2.police"
+category = "police_threat"
+weight = 4
+pattern = '(αστυνομια|διωξη|δικαστηρι|εισαγγελ|εφορια|ααδε|interpol|ιντερπολ)\w*.{0,100}(συλλη|ενταλμα|προστιμ|παρανομ|διωχθ|κατασχ)\w*|για να αποφυγετε (τη )?(συλληψη|διωξη)'
+explain_en = "Poses as an authority and threatens you."
+explain_el = "Παριστάνει αρχή και σας απειλεί."
+
+[[rule]]
+id = "el.v2.urgent"
+category = "urgency"
+weight = 2
+pattern = 'επειγ\w*|αμεσα|αμεσωσ|τωρα|αποψε|σημερα|τελευταια (ειδοποιηση|ευκαιρια)|εντοσ [0-9]+ ?(ωρ|λεπτ)\w*|πριν (το μεσημερι|τα μεσανυχτα|ειναι αργα)|ληγει'
+explain_en = "Pressures you to act quickly."
+explain_el = "Σας πιέζει να κάνετε κάτι γρήγορα."
+
+[[rule]]
+id = "el.v2.secret"
+category = "secrecy"
+weight = 2
+pattern = 'μην (το )?(πεισ|πειτε|τηλεφωνησ\w*|παρεισ|παρετε|καλεσ\w*)|μεταξυ μασ|μυστικο|δεν μπορω να μιλησω|δεν ακουει το μικροφωνο'
+explain_en = "Asks you to keep quiet or not to call."
+explain_el = "Ζητά μυστικότητα ή να μην τηλεφωνήσετε."
+
+[[rule]]
+id = "el.v2.romance"
+category = "romance"
+weight = 3
+pattern = '(αγαπη μου|μωρο μου|γλυκε μου|γλυκια μου).{0,160}(χρηματα|λεφτα|στειλ|πληρω|μπλοκ|νοσοκομειο|δανει|€)'
+explain_en = "Affection combined with a money problem."
+explain_el = "Τρυφερότητα μαζί με οικονομικό πρόβλημα."

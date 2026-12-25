@@ -318,13 +318,14 @@ class MainWindow(Adw.ApplicationWindow):
     def show_aup(self):
         return make_dialog(self, self.S("menu.aup"), aup_widget(self), width=560, height=600)
 
-    def new_case(self):
+    def new_case(self, *, then=None, suggested_name=""):
         S = self.S
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         set_margins(body, 18, 18, 20, 20)
         group = Adw.PreferencesGroup()
         name = Adw.EntryRow()
         name.set_title(S("newcase.name"))
+        name.set_text(suggested_name)
         group.add(name)
         purposes = [p.value for p in Purpose]
         purpose = Adw.ComboRow()
@@ -353,23 +354,154 @@ class MainWindow(Adw.ApplicationWindow):
         def submit(_button):
             title, chosen = name.get_text().strip(), purposes[purpose.get_selected()]
             dialog.close()
-            self.run_async(lambda: self.service.create_case(title, chosen, accepted_aup=True), self._case_created)
+            self.run_async(lambda: self.service.create_case(title, chosen, accepted_aup=True),
+                           lambda case_id: self._case_created(case_id, then))
 
         create.connect("clicked", submit)
         return dialog
 
-    def _case_created(self, case_id):
+    def _case_created(self, case_id, then=None):
         def open_new(cards):
             self.cases.reload()
             for card in cards:
                 if card.case_id == case_id:
                     self.open_case(card)
+                    if then is not None:
+                        then(case_id)
                     return
 
         self.run_async(self.service.list_cases, open_new, busy=False)
 
 
 # --- case list -------------------------------------------------------------------------------------------
+
+
+class CheckView:
+    """The first screen: paste a message, get a plain answer and the next steps."""
+
+    def __init__(self, win):
+        self.win = win
+        S = win.S
+        self.verdict = None  # the last answer, so tests and callers can read it
+        self._result = None
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        set_margins(page, 32, 32, 16, 16)
+        title = label(S("check.title"), "title-1")
+        title.set_wrap(True)
+        page.append(title)
+        subtitle = label(S("check.subtitle"), "check-subtitle")
+        subtitle.set_wrap(True)
+        page.append(subtitle)
+        self.input = Gtk.TextView()
+        self.input.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        set_margins(self.input, 12, 12, 14, 14)
+        self.input.set_tooltip_text(S("check.placeholder"))
+        frame = Gtk.ScrolledWindow()
+        frame.set_child(self.input)
+        frame.set_min_content_height(150)
+        frame.add_css_class("card")
+        page.append(label(S("check.placeholder"), "heading"))
+        page.append(frame)
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.check_button = Gtk.Button(label=S("check.button"))
+        self.check_button.add_css_class("suggested-action")
+        self.check_button.add_css_class("pill")
+        self.check_button.connect("clicked", lambda _b: self.run())
+        example = Gtk.Button(label=S("check.example"))
+        example.add_css_class("pill")
+        example.connect("clicked", lambda _b: self.try_example())
+        clear_button = Gtk.Button(label=S("check.clear"))
+        clear_button.add_css_class("flat")
+        clear_button.connect("clicked", lambda _b: self.reset())
+        for button in (self.check_button, example, clear_button):
+            buttons.append(button)
+        page.append(buttons)
+        self.holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        page.append(self.holder)
+        privacy = label(S("check.privacy"), "check-subtitle")
+        privacy.set_wrap(True)
+        page.append(privacy)
+        clamp = Adw.Clamp()
+        clamp.set_maximum_size(720)
+        clamp.set_child(page)
+        self.widget = Gtk.ScrolledWindow()
+        self.widget.set_child(clamp)
+
+    def text(self):
+        buffer = self.input.get_buffer()
+        return buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
+
+    def try_example(self):
+        self.input.get_buffer().set_text(self.win.S("check.example_text"), -1)
+        self.run()
+
+    def reset(self):
+        self.input.get_buffer().set_text("", -1)
+        self._show(None)
+
+    def run(self):
+        text = self.text()
+        if not text.strip():
+            self.win.toast(self.win.S("check.empty"))
+            return
+        self.win.run_async(lambda: self.win.service.quick_check(text), lambda v: self._show(v, text), busy=False)
+
+    def _show(self, verdict, text=""):
+        if self._result is not None:
+            self.holder.remove(self._result)
+            self._result = None
+        self.verdict = verdict
+        if verdict is None:
+            return
+        S = self.win.S
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        card.add_css_class("verdict-card")
+        card.add_css_class("verdict-" + verdict["level"])
+        serious = verdict["level"] in ("high", "medium")
+        icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic" if serious else "dialog-information-symbolic")
+        icon.set_pixel_size(40)
+        card.append(icon)
+        headline = label(verdict["headline"], "verdict-title")
+        headline.set_wrap(True)
+        headline.set_hexpand(True)
+        card.append(headline)
+        box.append(card)
+        if verdict["advice"]:
+            steps = Adw.PreferencesGroup()
+            steps.set_title(S("check.todo"))
+            for step in verdict["advice"]:
+                row = plain_row(step)
+                row.set_title_lines(0)
+                steps.add(row)
+            box.append(steps)
+        if verdict["reasons"]:
+            why = Adw.PreferencesGroup()
+            why.set_title(S("check.why"))
+            for reason, snippet in verdict["reasons"]:
+                row = plain_row(reason, "“" + clean_text(snippet, limit=120) + "”")
+                row.set_title_lines(0)
+                why.add(row)
+            box.append(why)
+        save = Gtk.Button(label=S("check.save"))
+        save.add_css_class("pill")
+        save.set_halign(Gtk.Align.START)
+        save.connect("clicked", lambda _b: self.save(text))
+        box.append(save)
+        self._result = box
+        self.holder.append(box)
+
+    def save(self, text):
+        """Keep the message as evidence in a new case (the usual acceptable-use step applies)."""
+        def add(case_id):
+            def done(_result):
+                self.win.toast(self.win.S("check.saved"))
+                if self.win.current_case is not None:
+                    self.win.current_case.refresh()
+
+            self.win.run_async(lambda: self.win.service.add_text(case_id, text, "checked message"), done)
+
+        return self.win.new_case(then=add, suggested_name=self.win.S("check.case_name"))
 
 
 class CasesPage(Adw.NavigationPage):
@@ -379,7 +511,11 @@ class CasesPage(Adw.NavigationPage):
         S = win.S
         self.cards = []
         header = Adw.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle.new(S("app.title"), S("app.tagline")))
+        self.views = Adw.ViewStack()
+        switcher = Adw.ViewSwitcher()
+        switcher.set_stack(self.views)
+        switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
+        header.set_title_widget(switcher)
         new_button = Gtk.Button(label=S("cases.new"))
         new_button.add_css_class("suggested-action")
         new_button.connect("clicked", lambda _b: win.new_case())
@@ -404,7 +540,10 @@ class CasesPage(Adw.NavigationPage):
         self.stack.add_named(scroller, "list")
         view = Adw.ToolbarView()
         view.add_top_bar(header)
-        view.set_content(self.stack)
+        self.check = CheckView(win)
+        self.views.add_titled_with_icon(self.check.widget, "check", S("check.tab"), "system-search-symbolic")
+        self.views.add_titled_with_icon(self.stack, "cases", S("cases.tab"), "folder-symbolic")
+        view.set_content(self.views)
         self.set_child(view)
 
     def reload(self):

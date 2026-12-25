@@ -45,7 +45,7 @@ from .platform_info import ensure_home, get_platform_info, is_shared_storage, pr
 from .policy import AUP_KEYS, ReportProfile
 from .rdap import RdapClient, domain_age_days
 from .textnorm import MAX_TEXT_BYTES, decode_text
-from .triage import load_pack_file, load_default_packs, triage as run_triage
+from .triage import load_pack_file, load_default_packs, triage as run_triage, verdict_key
 from .vault import Case, Vault, utc_now
 
 _PERSONAL = {t.value for t in (IndicatorType.EMAIL, IndicatorType.PHONE, IndicatorType.IBAN, IndicatorType.HANDLE)}
@@ -323,10 +323,14 @@ def cmd_triage(ctx: Ctx, args: argparse.Namespace) -> int:
         results.append((None, run_triage(decode_text(raw)[0], packs)))
     lines = []
     for ev_id, res in results:
-        lines.append(f"{ev_id or '-'}: " + ctx.t("msg.triage.result", level=ctx.t("level." + res.level), score=res.score))
+        lines.append(f"{ev_id or '-'}: " + ctx.t(verdict_key(res)))
+        lines.append("  " + ctx.t("msg.triage.result", level=ctx.t("level." + res.level), score=res.score))
         for h in res.hits[:10]:
             expl = h.explain.get("el" if ctx.t.lang == "el" else "en") or h.explain.get("en", "")
             lines.append(f"  - {expl}")
+        if res.advice:
+            lines.append("  " + ctx.t("msg.triage.todo"))
+            lines += [f"   * {ctx.t('advice.' + key)}" for key in res.advice]
     if not results:
         lines.append(ctx.t("msg.triage.nothing"))
     ctx.emit({"results": [{"evidence_id": e, **r.to_dict()} for e, r in results]}, "\n".join(lines))

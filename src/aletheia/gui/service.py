@@ -28,6 +28,7 @@ from ..errors import AletheiaError, ValidationError
 from ..fsutil import ensure_private_dir
 from ..http import HttpClient
 from ..i18n import Translator, detect_lang
+from ..triage import triage, verdict_key
 from ..indexing import is_texty
 from ..indicators import accounts as _accounts
 from ..indicators import iban as _iban
@@ -470,6 +471,20 @@ class Service:
                                "τηλ. +306912345678", "demo")
         self.add_text(case_id, "Ξανά από το +306912345678 και @support_desk", "demo 2")
         return case_id
+
+    def quick_check(self, text: str) -> dict[str, Any]:
+        """Judge a pasted message without a case. Nothing is stored or sent anywhere."""
+        result = triage(text)
+        lang = "el" if self.lang == "el" else "en"
+        reasons: dict[str, str] = {}
+        for hit in result.hits:
+            why = hit.explain.get(lang) or hit.explain.get("en", "")
+            if why and why not in reasons:
+                reasons[why] = hit.snippet
+        return {"level": result.level if result.assessable else "unknown",
+                "headline": self.t(verdict_key(result)),
+                "reasons": list(reasons.items())[:6],
+                "advice": [self.t("advice." + key) for key in result.advice]}
 
     def add_text(self, case_id: str, text: str, source: str = "") -> dict[str, Any]:
         argv = ["add", _positional(case_id, what="case id"), "--stdin"]

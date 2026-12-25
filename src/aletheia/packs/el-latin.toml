@@ -1,0 +1,69 @@
+# Greek typed in Latin letters ("Greeklish"), very common in scam SMS.
+[pack]
+id = "el-latin"
+lang = "en"
+version = 1
+
+[[rule]]
+id = "gl.violence"
+category = "violence"
+weight = 5
+pattern = '\btha (se|sas) (skotos\w*|skotws\w*|sfax\w*|deir\w*|vrw|vro|brw|bro|kapso|kapsw)\b|\bxerw pou (meneis|menis|menete|doulev\w+)\b|\bksero pou (meneis|menis|menete)\b|\btha to (metanios|metaniws|pliros|plirws)\w*'
+explain_en = "A threat of harm. Take it seriously and keep the message."
+explain_el = "Απειλή βίας. Πάρτε τη σοβαρά και κρατήστε το μήνυμα."
+
+[[rule]]
+id = "gl.extortion"
+category = "extortion"
+weight = 5
+pattern = '\b(steilw|steilo|anevasw|anevaso|dimosieysw|dimosiefso)\b.{0,50}\b(video|binteo|vinteo|foto\w*|fwto\w*|epafes)\b|\bexw (ta|tis|to) (video|vinteo|foto\w*|fwto\w*)'
+explain_en = "Blackmail: threatening to share private material."
+explain_el = "Εκβιασμός: απειλή δημοσίευσης ιδιωτικού υλικού."
+
+[[rule]]
+id = "gl.family"
+category = "family_impersonation"
+weight = 4
+pattern = '\b(mama|mpampa|baba|giagia|yiayia)\b.{0,100}\b(neo (mou )?(noumero|arithmo|kinito)|xalase|halase|exasa|ehasa)\b'
+explain_en = "Someone posing as family from a new number and asking for money."
+explain_el = "Κάποιος παριστάνει συγγενή από νέο αριθμό και ζητά χρήματα."
+
+[[rule]]
+id = "gl.money"
+category = "money_request"
+weight = 3
+pattern = '\b(steile|steilte|vale|bale|katathes\w*|plirwse|plhrwse|plirose|pliroste|plirwste|plhrwste)\b.{0,40}(lefta|xrimata|hrimata|xrhmata|euro|eyro|evro|€|[0-9]{2,}|teli|telh)'
+explain_en = "Asks you to send money."
+explain_el = "Σας ζητά να στείλετε χρήματα."
+
+[[rule]]
+id = "gl.codes"
+category = "credential"
+weight = 4
+pattern = '\b(kwdiko|kodiko|kwdikous|kodikous)\b|\b(epalith\w+|epalhth\w+|epivevai\w+|epibebai\w+)\b.{0,40}\b(logariasm\w+|stoixei\w+|stoix\w+)\b'
+explain_en = "Asks for a code, password or account verification."
+explain_el = "Ζητά κωδικό, συνθηματικό ή επαλήθευση λογαριασμού."
+
+[[rule]]
+id = "gl.account"
+category = "account_threat"
+weight = 3
+pattern = '\b(logariasm\w+|karta)\b.{0,50}\b(anest\w+|anast\w+|kleid\w+|klid\w+|mplok\w+|blok\w+)\b'
+explain_en = "Threatens to close or cut off something of yours."
+explain_el = "Απειλεί να κλείσει ή να διακόψει κάτι δικό σας."
+
+[[rule]]
+id = "gl.parcel"
+category = "advance_fee"
+weight = 3
+pattern = '\b(dema|apostoli|apostolh|paketo)\b.{0,80}\b(krat\w+|teli|telh|telwnei\w*|plirw\w*|plhrw\w*|pliro\w*)\b'
+explain_en = "Parcel problem that asks for a fee or action."
+explain_el = "Πρόβλημα με δέμα που ζητά πληρωμή ή ενέργεια."
+
+[[rule]]
+id = "gl.urgent"
+category = "urgency"
+weight = 2
+pattern = '\b(amesa|amesws|amesos|twra|tora|apopse|simera|shmera|epeigon|epigon)\b'
+explain_en = "Pressures you to act quickly."
+explain_el = "Σας πιέζει να κάνετε κάτι γρήγορα."

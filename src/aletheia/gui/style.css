@@ -46,3 +46,12 @@ row.aletheia-hash .subtitle,
 /* Evidence list ----------------------------------------------------------------------------------- */
 .aletheia-sidebar row { padding-top: 2px; padding-bottom: 2px; }
 .aletheia-preview { font-size: 0.93em; }
+
+/* The quick check: the verdict is the most prominent thing on screen. Words and an icon carry it, not colour alone. */
+.check-subtitle { opacity: 0.85; }
+.verdict-card { padding: 20px; border-radius: 14px; border: 2px solid alpha(currentColor, 0.2);
+                background-color: alpha(currentColor, 0.05); }
+.verdict-title { font-weight: 800; font-size: 1.3em; }
+.verdict-high { color: @error_color; border-color: @error_color; background-color: alpha(@error_color, 0.12); }
+.verdict-medium { color: @warning_color; border-color: @warning_color; background-color: alpha(@warning_color, 0.12); }
+.verdict-low { color: @accent_color; border-color: @accent_color; }
