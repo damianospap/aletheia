@@ -317,6 +317,7 @@ def install():
         setattr(gtk, name, Enum(f"Gtk.{name}"))
     gtk.STYLE_PROVIDER_PRIORITY_APPLICATION = 600
     gtk.StyleContext = types.SimpleNamespace(add_provider_for_display=lambda *a: None)
+    gtk.DropTarget = types.SimpleNamespace(new=lambda *a: FakeWidget())
 
     gio = types.SimpleNamespace(
         Menu=type("Menu", (FakeMenu,), {"_kind": "Gio.Menu"}),
@@ -330,7 +331,7 @@ def install():
         timeout_add=lambda ms, fn, *args: IDLE.put((fn, args)),
         Variant=FakeVariant, Error=FakeGError)
     gobject = types.SimpleNamespace(Value=FakeValue, TYPE_STRING="string")
-    gdk = types.SimpleNamespace(ContentProvider=FakeProvider, Display=types.SimpleNamespace(get_default=lambda: object()))
+    gdk = types.SimpleNamespace(ContentProvider=FakeProvider, FileList="file-list", DragAction=types.SimpleNamespace(COPY=1), Display=types.SimpleNamespace(get_default=lambda: object()))
     pango = types.SimpleNamespace(WrapMode=Enum("Pango.WrapMode"), EllipsizeMode=Enum("Pango.EllipsizeMode"))
 
     repository = types.ModuleType("gi.repository")

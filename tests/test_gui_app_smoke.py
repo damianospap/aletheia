@@ -273,8 +273,14 @@ class AddingAndNetwork(SmokeBase):
         page.add_file()
         gtk_fakes.find("Gtk.FileDialog").choose(str(eml))
         gtk_fakes.pump(win)
-        self.assertEqual(len(self.service.evidence(cid)), 1)
-        self.assertTrue(any("not analysed for indicators" in t for t in self.toasts(win)))
+        self.assertEqual(len(self.service.evidence(cid)), 2)  # the email itself and its readable text
+        self.assertTrue(any("Files added: 1" in t for t in self.toasts(win)))
+        picture = self.root / "photo.jpg"
+        picture.write_bytes(b"\xff\xd8\xff")
+        page.add_file()
+        gtk_fakes.find("Gtk.FileDialog").choose(str(picture))
+        gtk_fakes.pump(win)
+        self.assertTrue(any("Not enough to judge" in t for t in self.toasts(win)), "an unread file gets no verdict")
 
     def test_capture_needs_the_confirmation_dialog(self):
         server = _Server(("127.0.0.1", 0), _Handler)

@@ -263,6 +263,36 @@ code{background:var(--code);padding:.1em .3em;border-radius:3px;word-break:break
 """
 
 
+def _relationship_map(model: dict[str, Any], t: Translator) -> str:
+    """A static picture of which identifiers appear in which items. Inline SVG: no scripts, no downloads."""
+    e = html.escape
+    # identifiers shared between items come first: they are what connects a case
+    rows = sorted(model["indicators"], key=lambda i: (-len(i["evidence_ids"]), i["type"], i["value"]))[:18]
+    items = sorted({ev for row in rows for ev in row["evidence_ids"]})[:18]
+    if not rows or not items:
+        return ""
+    step = 30
+    height = step * max(len(rows), len(items)) + 10
+    left = {ev: 20 + n * step for n, ev in enumerate(items)}
+    lines, dots = [], []
+    for n, row in enumerate(rows):
+        y, shared = 20 + n * step, len(row["evidence_ids"]) > 1
+        for ev in row["evidence_ids"]:
+            if ev in left:
+                lines.append(f'<line x1="78" y1="{left[ev]}" x2="300" y2="{y}" stroke="currentColor" '
+                             f'stroke-opacity="{0.8 if shared else 0.25}" stroke-width="{2 if shared else 1}"/>')
+        value = row["value"] if len(row["value"]) <= 46 else row["value"][:45] + "\u2026"
+        weight = "bold" if shared else "normal"
+        dots.append(f'<circle cx="305" cy="{y}" r="5" fill="currentColor"/>'
+                    f'<text x="316" y="{y + 4}" font-weight="{weight}">{e(row["type"])}: {e(value)}</text>')
+    for ev, y in left.items():
+        dots.append(f'<rect x="8" y="{y - 11}" width="70" height="22" rx="6" fill="none" stroke="currentColor"/>'
+                    f'<text x="43" y="{y + 4}" text-anchor="middle">{e(ev)}</text>')
+    return (f'<h2>{e(t("report.map"))}</h2><p class="meta">{e(t("report.map.note"))}</p><div class="wrap">'
+            f'<svg viewBox="0 0 760 {height}" width="760" height="{height}" role="img" aria-label="{e(t("report.map"))}" '
+            f'fill="currentColor" font-size="12">{"".join(lines)}{"".join(dots)}</svg></div>')
+
+
 def render_html(model: dict[str, Any], t: Translator) -> str:
     e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
     case = model["case"]
@@ -278,6 +308,7 @@ def render_html(model: dict[str, Any], t: Translator) -> str:
         f"{e(t('report.purpose'))}: {e(t('purpose.' + case['purpose']))}<br>"
         f"{e(t('report.profile'))}: {e(t('profile.' + model['profile']))}<br>"
         f"{e(t('report.generated'))}: {e(model['generated_at'])}<br>Aletheia {e(model['tool_version'])}</p>")
+    add(_relationship_map(model, t))
     integ = model["integrity"]
     add(f"<h2>{e(t('report.integrity'))}</h2>")
     if integ["ok"]:

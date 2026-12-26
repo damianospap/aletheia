@@ -28,6 +28,7 @@ from ..errors import AletheiaError, ValidationError
 from ..fsutil import ensure_private_dir
 from ..http import HttpClient
 from ..i18n import Translator, detect_lang
+from ..importers import LEVELS
 from ..triage import triage, verdict_key
 from ..indexing import is_texty
 from ..indicators import accounts as _accounts
@@ -80,6 +81,7 @@ class Overview:
     indicator_count: int
     head_seq: int | None
     head_hash: str | None
+    summary: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -366,7 +368,7 @@ class Service:
             head = case.anchor()
             return Overview(case_id, meta.get("title", ""), meta.get("purpose", ""), meta.get("created_at", ""),
                             len(case.list_evidence()), len(case.list_indicators()),
-                            head["seq"] if head else None, head["entry_hash"] if head else None)
+                            head["seq"] if head else None, head["entry_hash"] if head else None, self._summary(case))
 
     def verify(self, case_id: str) -> IntegrityView:
         with self._open(case_id) as case:
@@ -486,11 +488,36 @@ class Service:
                 "reasons": list(reasons.items())[:6],
                 "advice": [self.t("advice." + key) for key in result.advice]}
 
+    def _summary(self, case) -> dict[str, Any]:
+        """What the checks found, in plain words. Uses the latest result for each item."""
+        latest = {a["evidence_id"]: a["result"] for a in case.list_analyses("triage")}
+        emails = {a["evidence_id"]: a["result"] for a in case.list_analyses("email_checks")}
+        levels = {key: r.get("level", "none") for key, r in latest.items()}
+        for key, r in emails.items():
+            levels[key] = max(levels.get(key, "none"), r.get("level", "none"), key=LEVELS.index)
+        if not levels:
+            return {"level": None, "headline": None, "flagged": 0, "advice": [], "warnings": []}
+        worst = max(levels.values(), key=LEVELS.index)
+        flagged = [k for k, v in levels.items() if v in ("medium", "high")]
+        advice = sorted({a for k in flagged for a in latest.get(k, {}).get("advice", [])})
+        warnings = sorted({w for r in emails.values() for w in r.get("warnings", [])})
+        return {"level": worst, "headline": self.t("verdict." + worst), "flagged": len(flagged),
+                "advice": [self.t("advice." + a) for a in advice], "warnings": [self.t("warn." + w) for w in warnings]}
+
+    def import_files(self, case_id: str, paths: list[str | Path]) -> dict[str, Any]:
+        """Recognise, store and check any supported files."""
+        files = [_positional(str(p), what="path") for p in paths]
+        return self._run("import", _positional(case_id, what="case id"), *files).data
+
     def add_text(self, case_id: str, text: str, source: str = "") -> dict[str, Any]:
         argv = ["add", _positional(case_id, what="case id"), "--stdin"]
         if source.strip():
             argv.append(_flag("source", source.strip()))
-        return self._run(*argv, stdin_text=text).data
+        data = self._run(*argv, stdin_text=text).data
+        evidence_id = data.get("evidence", {}).get("id")
+        if evidence_id:  # check it straight away: the person should not have to ask
+            self._run("triage", _flag("case", case_id), _flag("evidence", evidence_id))
+        return data
 
     def add_file(self, case_id: str, path: str | Path) -> dict[str, Any]:
         return self._run("add", _positional(case_id, what="case id"), _flag("file", str(path))).data

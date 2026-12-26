@@ -583,6 +583,9 @@ class CasePage(Adw.NavigationPage):
             action.connect("activate", lambda _a, _p, h=handler: h())
             self.actions.add_action(action)
         self.insert_action_group("case", self.actions)
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", self.drop_files)
+        self.add_controller(drop)
 
         self.stack = Adw.ViewStack()
         self.overview = OverviewPage(self)
@@ -731,12 +734,25 @@ class CasePage(Adw.NavigationPage):
     def _after_import(self, data):
         if "evidence" in data:
             self._added(data)
+            return
+        if "items" in data:  # say what was found, not just that it worked
+            verdict = self.service.t("verdict." + data.get("level", "unknown"))
+            self.win.toast(self.S("import.done", n=len(data["items"])) + " " + verdict)
         else:
             self.win.toast(self.S("ig.done"))
-            self.refresh()
+        self.refresh()
 
     def add_file(self):
-        self._choose_file(self.S("file.dialog"), lambda path: self.service.add_file(self.case_id, path))
+        self._choose_file(self.S("file.dialog"), lambda path: self.service.import_files(self.case_id, [path]))
+
+    def drop_files(self, _target, value, _x, _y):
+        """Files dragged onto the case are recognised and checked like any added file."""
+        paths = [f.get_path() for f in value.get_files() if f.get_path()]
+        if not paths:
+            return False
+
+        self.win.run_async(lambda: self.service.import_files(self.case_id, paths), self._after_import)
+        return True
 
     def add_ig(self):
         self._choose_file(self.S("ig.dialog"), lambda path: self.service.import_instagram(self.case_id, path))
@@ -860,6 +876,37 @@ def status(icon, title, body):
 
 
 class OverviewPage:
+    def _show_summary(self, summary):
+        """The answer comes first: what was found and what to do about it."""
+        S = self.S
+        if self._summary is not None:
+            self.summary_holder.remove(self._summary)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        level = self.summary_level = summary.get("level")
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        card.add_css_class("verdict-card")
+        card.add_css_class("verdict-" + (level or "unknown"))
+        headline = label(summary.get("headline") or S("sum.nothing"), "verdict-title")
+        headline.set_wrap(True)
+        card.append(headline)
+        if summary.get("flagged"):
+            card.append(label(S("sum.flagged", n=summary["flagged"])))
+        hint = label(S("drop.hint"))
+        hint.set_wrap(True)
+        card.append(hint)
+        box.append(card)
+        for title, lines in ((S("check.why"), summary.get("warnings", [])), (S("check.todo"), summary.get("advice", []))):
+            if lines:
+                group = Adw.PreferencesGroup()
+                group.set_title(title)
+                for text in lines:
+                    row = plain_row(text)
+                    row.set_title_lines(0)
+                    group.add(row)
+                box.append(group)
+        self._summary = box
+        self.summary_holder.append(box)
+
     def __init__(self, case):
         self.case, self.S = case, case.S
         S = self.S
@@ -870,6 +917,10 @@ class OverviewPage:
         hero.append(self.title)
         hero.append(self.subtitle)
         column.append(hero)
+        self.summary_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._summary = None
+        self.summary_level = None
+        column.append(self.summary_holder)
 
         self.integrity_group = Adw.PreferencesGroup()
         self.integrity_group.set_title(S("ov.integrity"))
@@ -922,6 +973,7 @@ class OverviewPage:
     def show_overview(self, ov):
         win = self.case.win
         self.title.set_label(clean_text(ov.title, limit=160))
+        self._show_summary(ov.summary or {})
         self.subtitle.set_label(f"{win.purpose_label(ov.purpose)} · {fmt_ts(ov.created_at)}")
         self.stat_evidence.set_label(str(ov.evidence_count))
         self.stat_indicators.set_label(str(ov.indicator_count))

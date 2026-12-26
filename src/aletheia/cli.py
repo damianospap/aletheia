@@ -14,7 +14,7 @@ import os
 import sys
 import traceback
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn
@@ -36,6 +36,7 @@ from .errors import (
 from .http import HttpClient, HttpPolicy
 from .i18n import SUPPORTED, Translator, detect_lang
 from .ig_ids import decode as decode_ig
+from .importers import LEVELS, Imported, detect, import_file
 from .indexing import index_evidence, is_texty
 from .indicators import EXTRACTOR_VERSION, context_for, extract_indicators
 from .indicators.urls import classify_instagram, parse_url
@@ -337,38 +338,78 @@ def cmd_triage(ctx: Ctx, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def cmd_ig_export(ctx: Ctx, args: argparse.Namespace) -> int:
+def _import_instagram(case: Case, source: ExportSource) -> tuple[int, int]:
     total_threads = total_messages = 0
+    container = source.sha256_of_container()
+    for thread in iter_threads(source):
+        raw_ids = []
+        for name, data in thread.raw_members:
+            rec = case.add_evidence(data, kind="ig_export_json", source=f"ig-export:{name}",
+                                    method="manual_import", media_type="application/json",
+                                    meta={"container_sha256": container})
+            raw_ids.append(rec.id)
+        transcript = thread.transcript()
+        rec = case.add_evidence(
+            transcript.encode("utf-8"), kind="ig_thread", source=f"ig-export:{thread.folder}",
+            method="manual_import", media_type="text/plain",
+            meta={"folder": thread.folder, "title": thread.title, "participants": thread.participants,
+                  "messages": len(thread.messages), "derived_from": raw_ids, "container_sha256": container},
+        )
+        index_evidence(case, rec.id)
+        events = []
+        for m in thread.messages:
+            text = " ".join([m.text, *m.links])
+            found = [x for x in extract_indicators(text) if not x.derived and str(x.type) in
+                     {"iban", "wallet", "phone", "email", "url"}]
+            if found and len(events) < 500:
+                events.append({"ts": m.iso, "sender": m.sender, "snippet": m.text[:200],
+                               "indicators": sorted({f"{x.type}:{x.value}" for x in found})})
+        case.save_analysis("timeline", rec.id, {"thread": thread.folder, "events": events})
+        total_threads += 1
+        total_messages += len(thread.messages)
+    return total_threads, total_messages
+
+
+def cmd_ig_export(ctx: Ctx, args: argparse.Namespace) -> int:
     with _open_case(ctx, args.case) as case, ExportSource(Path(args.path)) as source:
-        container = source.sha256_of_container()
-        for thread in iter_threads(source):
-            raw_ids = []
-            for name, data in thread.raw_members:
-                rec = case.add_evidence(data, kind="ig_export_json", source=f"ig-export:{name}",
-                                        method="manual_import", media_type="application/json",
-                                        meta={"container_sha256": container})
-                raw_ids.append(rec.id)
-            transcript = thread.transcript()
-            rec = case.add_evidence(
-                transcript.encode("utf-8"), kind="ig_thread", source=f"ig-export:{thread.folder}",
-                method="manual_import", media_type="text/plain",
-                meta={"folder": thread.folder, "title": thread.title, "participants": thread.participants,
-                      "messages": len(thread.messages), "derived_from": raw_ids, "container_sha256": container},
-            )
-            index_evidence(case, rec.id)
-            events = []
-            for m in thread.messages:
-                text = " ".join([m.text, *m.links])
-                found = [x for x in extract_indicators(text) if not x.derived and str(x.type) in
-                         {"iban", "wallet", "phone", "email", "url"}]
-                if found and len(events) < 500:
-                    events.append({"ts": m.iso, "sender": m.sender, "snippet": m.text[:200],
-                                   "indicators": sorted({f"{x.type}:{x.value}" for x in found})})
-            case.save_analysis("timeline", rec.id, {"thread": thread.folder, "events": events})
-            total_threads += 1
-            total_messages += len(thread.messages)
+        total_threads, total_messages = _import_instagram(case, source)
     ctx.emit({"threads": total_threads, "messages": total_messages},
              ctx.t("msg.ig.threads", threads=total_threads, messages=total_messages))
+    return EXIT_OK
+
+
+def cmd_import(ctx: Ctx, args: argparse.Namespace) -> int:
+    """Take any supported file, work out what it is, store it, check it and date it."""
+    paths = [Path(p) for p in args.paths]
+    missing = next((p for p in paths if not p.exists()), None)
+    if missing is not None:
+        raise UsageError(key="error.cli.file_not_found", path=str(missing))
+    items: list[Imported] = []
+    with _open_case(ctx, args.case) as case:
+        packs = load_default_packs()
+        for path in paths:
+            if detect(path) != "instagram":
+                items.append(import_file(case, path, packs))
+                continue
+            before = {e.id for e in case.list_evidence()}
+            with ExportSource(path) as source:
+                _import_instagram(case, source)
+            new = [e for e in case.list_evidence() if e.id not in before]
+            levels = ["none"]
+            for e in new:
+                if e.kind == "ig_thread":
+                    result = run_triage(case.read_blob(e.sha256).decode("utf-8", "replace"), packs)
+                    case.save_analysis("triage", e.id, result.to_dict())
+                    levels.append(result.level)
+            items.append(Imported(path.name, "instagram", max(levels, key=LEVELS.index), [e.id for e in new]))
+    lines = []
+    for item in items:
+        lines.append(ctx.t("msg.import.item", name=item.name, kind=ctx.t("import.kind." + item.kind),
+                           verdict=ctx.t("verdict." + (item.level if item.analysed else "unknown"))))
+        lines += [f"  - {ctx.t('warn.' + w)}" for w in item.warnings]
+    worst = max((i.level for i in items if i.analysed), key=LEVELS.index, default="unknown")
+    ctx.emit({"items": [asdict(i) for i in items], "level": worst},
+             "\n".join(lines))
     return EXIT_OK
 
 
@@ -536,6 +577,11 @@ def build_parser(t: Translator, err: Any = None) -> argparse.ArgumentParser:
     tr.add_argument("--pack", help=t("help.opt.pack"))
     _input_flags(tr, t)
     tr.set_defaults(func=cmd_triage)
+
+    im = sp.add_parser("import", help=t("help.cmd.import"))
+    im.add_argument("case", help=t("help.arg.case"))
+    im.add_argument("paths", nargs="+", help=t("help.arg.path"))
+    im.set_defaults(func=cmd_import)
 
     ig = sp.add_parser("ig-export", help=t("help.cmd.ig_export"))
     ig.add_argument("case", help=t("help.arg.case"))

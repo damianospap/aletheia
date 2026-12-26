@@ -113,6 +113,7 @@ xvfb-run -a env PYTHONPATH=src python3 -m aletheia.gui --self-test
 aletheia aup                                   # εμφάνιση της πολιτικής αποδεκτής χρήσης
 aletheia case new --title "Ψεύτικο SMS courier" --purpose victim-report --accept-aup
 aletheia add CASE --file messages.txt          # ή --text "..." / --stdin
+aletheia import CASE mail.eml chat.txt export.zip   # email, συνομιλίες WhatsApp, εξαγωγές Instagram ή αρχεία: αναγνωρίζονται και ελέγχονται
 aletheia ig-export CASE instagram-export.zip   # δική σας εξαγωγή δεδομένων Meta (JSON)
 aletheia triage --case CASE                    # επεξηγήσιμες ενδείξεις κινδύνου
 aletheia domain CASE evil-shop.top             # έλεγχος απομίμησης + δεδομένα καταχώρισης RDAP

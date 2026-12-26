@@ -96,6 +96,7 @@ platform packages and UI-specific security limitations, see [docs/GUI.md](docs/G
 aletheia aup                                   # read the policy
 aletheia case new --title "Fake courier SMS" --purpose victim-report --accept-aup
 aletheia add CASE --file messages.txt          # or --text "..." / --stdin
+aletheia import CASE mail.eml chat.txt export.zip   # emails, WhatsApp chats, Instagram exports or any file: recognised and checked
 aletheia ig-export CASE instagram-export.zip   # your own Meta data export (JSON)
 aletheia triage --case CASE                    # explainable scam signals
 aletheia domain CASE evil-shop.top             # look-alike check + RDAP registration data
